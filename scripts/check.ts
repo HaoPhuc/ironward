@@ -1,6 +1,8 @@
 // Throwaway acceptance + tuning harness (excluded from tsconfig).
-import { resolveShot } from '../src/data/reactions.ts';
+import { bindingBalance, resolveShot } from '../src/data/reactions.ts';
 import { NUCLIDES } from '../src/data/nuclei.ts';
+import { judge, outcomeOf } from '../src/lib/predict.ts';
+import type { Prediction } from '../src/lib/predict.ts';
 import {
   emptyState,
   layoutToCells,
@@ -113,6 +115,76 @@ for (const [a, b] of pairs) {
   }
 }
 check('A/Z conservation ok', true);
+
+// 10. Fission fragments conserve nucleons (light + heavy + emitted n = compound A).
+for (const [heavy, ke] of [['U235', 0.025], ['U235', 2], ['U238', 2]] as const) {
+  for (let i = 0; i < 30; i++) {
+    const r = resolveShot(heavy, 'n', ke);
+    const outA = r.products.reduce(
+      (s, p) => s + (p.id ? NUCLIDES[p.id].A * p.count : (p.schematicA ?? 0) * p.count),
+      0
+    );
+    const inA = NUCLIDES[heavy].A + 1;
+    if (outA !== inA) {
+      check(`fission A conservation n+${heavy}`, false, `A ${inA}->${outA}`);
+      break;
+    }
+  }
+}
+check('fission A conservation ok', true);
+
+// 11. Q = nucleons × rise in nucleon-weighted average B/A, for every table reaction.
+for (const [t, p] of [['T', 'D'], ['D', 'D'], ['He3', 'D'], ['B11', 'p']] as const) {
+  for (let i = 0; i < 10; i++) {
+    const r = resolveShot(t, p, 10);
+    const b = bindingBalance(r);
+    const viaBa = b ? b.nucleons * (b.baAfter - b.baBefore) : NaN;
+    if (!b || Math.abs(viaBa - (r.q ?? NaN)) > 1e-9 || Math.abs((r.qPerNucleon ?? 0) - (b.baAfter - b.baBefore)) > 1e-9) {
+      check(`binding balance ${p}+${t}`, false, `q=${r.q} viaBa=${viaBa}`);
+      break;
+    }
+  }
+}
+check('binding balance identity ok', true);
+check('binding balance skips fission', bindingBalance(resolveShot('U235', 'n', 0.02)) === null);
+
+// 12. Predictions: outcome follows the verdict line; grading separates
+//     "touch" (barrier) from "release" (Q).
+const grade = (pred: Prediction, t: never, p: never, ke: number) => judge(pred, resolveShot(t, p, ke)).grade;
+const T = (id: string) => id as never;
+check('predict D+T 5 MeV out = right', grade('out', T('T'), T('D'), 5) === 'right');
+check('predict D+T 5 MeV in = wrong', grade('in', T('T'), T('D'), 5) === 'wrong');
+check('predict D+T 0.01 MeV none = right (barrier)', grade('none', T('T'), T('D'), 0.01) === 'right');
+check('predict D+T 0.01 MeV out = partly (right pair, too slow)', grade('out', T('T'), T('D'), 0.01) === 'partly');
+check('predict He4+Fe56 5 MeV in = right', grade('in', T('Fe56'), T('He4'), 5) === 'right');
+check('predict He4+Fe56 5 MeV out = wrong', grade('out', T('Fe56'), T('He4'), 5) === 'wrong');
+check('predict He4+Fe56 5 MeV none = partly', grade('none', T('Fe56'), T('He4'), 5) === 'partly');
+check('predict He4+Fe56 0.5 MeV in = partly (barrier)', grade('in', T('Fe56'), T('He4'), 0.5) === 'partly');
+check('predict He4+He4 5 MeV in = right', grade('in', T('He4'), T('He4'), 5) === 'right');
+check('predict slow n+U238 none = right', grade('none', T('U238'), T('n'), 0.02) === 'right');
+check('predict slow n+U238 out = wrong', grade('out', T('U238'), T('n'), 0.02) === 'wrong');
+check('predict slow n+U235 out = right', grade('out', T('U235'), T('n'), 0.02) === 'right');
+check('predict n+C12 none = right', grade('none', T('C12'), T('n'), 1) === 'right');
+check(
+  'outcome matches verdict line for every pair',
+  (Object.keys(NUCLIDES) as Array<keyof typeof NUCLIDES>).every((a) =>
+    (Object.keys(NUCLIDES) as Array<keyof typeof NUCLIDES>).every((b) =>
+      [0.01, 0.5, 5, 20].every((ke) => {
+        const r = resolveShot(a, b, ke);
+        const o = outcomeOf(r);
+        return r.line === 'toward' ? o === 'out' : r.line === 'away' ? o === 'in' : o === 'none';
+      })
+    )
+  )
+);
+check(
+  'every judgement has an explanation',
+  (Object.keys(NUCLIDES) as Array<keyof typeof NUCLIDES>).every((a) =>
+    (['out', 'in', 'none'] as Prediction[]).every((pr) =>
+      [0.01, 5, 20].every((ke) => judge(pr, resolveShot(a, 'D', ke)).why.length > 20)
+    )
+  )
+);
 
 // --- Pile preset tuning -----------------------------------------------------
 function simulate(rows: string[], generations: number, trials: number) {

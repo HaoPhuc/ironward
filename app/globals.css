@@ -508,6 +508,144 @@ body {
   margin: 4px 0;
 }
 
+/* ---- binding check: Q = nucleons × rise in average B/A ---- */
+.binding-line {
+  font-size: 14px;
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--accent);
+  background: var(--cream-panel);
+}
+
+/* ---- predict before you shoot ---- */
+.predict-block {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1.5px dashed var(--ink);
+  background: var(--cream-panel);
+}
+
+.predict-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.predict-head .meter-title {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--muted);
+}
+
+.predict-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.predict-block .chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.predict-chip {
+  min-height: 40px;
+}
+
+.predict-hint {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 8px 0 0;
+}
+
+.predict-nudge {
+  border-color: var(--accent);
+  animation: predict-nudge 0.45s ease-in-out;
+}
+
+.predict-nudge .predict-hint {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+@keyframes predict-nudge {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-6px); }
+  75% { transform: translateX(6px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .predict-nudge {
+    animation: none;
+  }
+}
+
+.btn:disabled,
+.btn:disabled:hover {
+  opacity: 0.45;
+  cursor: not-allowed;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.judgement {
+  border: 2px solid var(--ink);
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  background: var(--cream-panel);
+}
+
+.judgement-partly {
+  border-color: var(--cold);
+}
+
+.judgement-wrong {
+  border-color: var(--accent);
+}
+
+.judgement-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 700;
+  font-size: 17px;
+}
+
+.judgement-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 14px;
+}
+
+.judgement-partly .judgement-badge {
+  background: var(--cold);
+}
+
+.judgement-wrong .judgement-badge {
+  background: var(--accent);
+}
+
+.judgement-vs,
+.judgement-why {
+  font-size: 14.5px;
+  margin: 6px 0 0;
+}
+
 .totals {
   display: flex;
   gap: 18px;

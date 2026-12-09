@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NUCLIDES, TRAY_ORDER, ba } from '../data/nuclei.ts';
 import type { NuclideId } from '../data/nuclei.ts';
-import { barrierFor, markersFor, resolveShot } from '../data/reactions.ts';
+import { barrierFor, bindingBalance, markersFor, resolveShot } from '../data/reactions.ts';
 import type { ShotResult } from '../data/reactions.ts';
 import BAChart from './BAChart.tsx';
 import type { ChartArrow, ChartMarker } from './BAChart.tsx';
@@ -23,6 +23,8 @@ import {
 import type { AtomArt } from '../lib/atomArt.ts';
 import { advance, previewPath, simParamsFor, speedFor } from '../lib/coulombSim.ts';
 import type { SimParams } from '../lib/coulombSim.ts';
+import { EMPTY_TALLY, PREDICTION_LABEL, addToTally, judge } from '../lib/predict.ts';
+import type { Judgement, Prediction, PredictTally } from '../lib/predict.ts';
 
 const W = 560;
 const H = 760;
@@ -115,6 +117,8 @@ interface Scene {
   flash: { x: number; y: number; a: number; color: string } | null;
   missT: number;
   missText: string;
+  /** Predict mode is on and no prediction is locked in: the slingshot waits. */
+  needsPrediction: boolean;
   targetId: NuclideId;
   projId: NuclideId;
   pullX: number;
@@ -161,6 +165,7 @@ function freshScene(): Scene {
     flash: null,
     missT: 0,
     missText: '',
+    needsPrediction: true,
     targetId: 'T',
     projId: 'D',
     pullX: ANCHOR.x,
@@ -186,17 +191,53 @@ export default function Bench() {
   const [fireKe, setFireKe] = useState(5);
   const [picker, setPicker] = useState<'none' | 'proj' | 'target'>('none');
 
+  // --- predict before you shoot ---------------------------------------------
+  const [predictOn, setPredictOn] = useState(true);
+  const [prediction, setPrediction] = useState<Prediction | null>(null);
+  const [judgement, setJudgement] = useState<Judgement | null>(null);
+  const [tally, setTally] = useState<PredictTally>(EMPTY_TALLY);
+  const [nudge, setNudge] = useState(0);
+  // refs mirror the state for the pointer handlers and the animation loop
+  const predictRef = useRef<{ on: boolean; choice: Prediction | null }>({ on: true, choice: null });
+  /** The prediction locked in when the current shot was launched. */
+  const pendingRef = useRef<Prediction | null>(null);
+
+  const choosePrediction = (p: Prediction | null) => {
+    predictRef.current.choice = p;
+    setPrediction(p);
+  };
+  const mustPredict = predictOn && prediction === null;
+
+  useEffect(() => {
+    predictRef.current.on = predictOn;
+    sceneRef.current.needsPrediction = mustPredict;
+  }, [predictOn, mustPredict]);
+
   const selectTarget = (id: NuclideId) => {
     selRef.current.target = id;
     setTarget(id);
+    choosePrediction(null); // a prediction belongs to one pair
   };
   const selectProjectile = (id: NuclideId) => {
     selRef.current.projectile = id;
     setProjectile(id);
+    choosePrediction(null);
   };
 
   const applyResult = useCallback((res: ShotResult) => {
     setResult(res);
+    const pending = pendingRef.current;
+    pendingRef.current = null;
+    if (pending) {
+      const j = judge(pending, res);
+      setJudgement(j);
+      setTally((t) => addToTally(t, j));
+      // every shot gets a fresh prediction
+      predictRef.current.choice = null;
+      setPrediction(null);
+    } else {
+      setJudgement(null);
+    }
     if (res.scored && res.q !== null) {
       setTotals((t) => ({
         ...t,
@@ -221,6 +262,7 @@ export default function Bench() {
     scene.params = simParamsFor(selRef.current.target, selRef.current.projectile);
     scene.launchKe = ke;
     scene.scatterDone = false;
+    pendingRef.current = predictRef.current.on ? predictRef.current.choice : null;
     scene.trail = [];
     scene.phase = 'flying';
     // small launch ring
@@ -264,6 +306,10 @@ export default function Bench() {
     if (scene.phase !== 'idle') return;
     const pos = toCanvas(e);
     if (Math.hypot(pos.x - ANCHOR.x, pos.y - ANCHOR.y) > 160) return;
+    if (predictRef.current.on && predictRef.current.choice === null) {
+      setNudge((n) => n + 1); // point at the prediction buttons instead
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     scene.phase = 'aiming';
     scene.pullX = pos.x;
@@ -705,10 +751,16 @@ export default function Bench() {
         const pArt = artForNuclide(s.projId);
         drawAtom(ctx, pArt, pos.x, pos.y, s.time, { showLabel: false });
         if (!pulling) {
-          ctx.fillStyle = 'rgba(201, 210, 242, 0.65)';
+          ctx.fillStyle = s.needsPrediction ? 'rgba(255, 207, 138, 0.9)' : 'rgba(201, 210, 242, 0.65)';
           ctx.font = '600 13px "Source Sans 3", sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('drag the marble back · release to fire', ANCHOR.x, ANCHOR.y + 82);
+          ctx.fillText(
+            s.needsPrediction
+              ? 'make your prediction below, then fire'
+              : 'drag the marble back · release to fire',
+            ANCHOR.x,
+            ANCHOR.y + 82
+          );
         }
       }
 
@@ -826,7 +878,8 @@ export default function Bench() {
     selRef.current.projectile = p.projectile;
     sceneRef.current.targetId = p.target;
     sceneRef.current.projId = p.projectile;
-    fireAtKe(p.ke);
+    // In predict mode a preset only sets the shot up; the student predicts, then fires.
+    if (!predictOn) fireAtKe(p.ke);
   };
 
   // --- meter -------------------------------------------------------------------
@@ -835,21 +888,30 @@ export default function Bench() {
   const meterPct = (v: number) => Math.max(0, Math.min(100, (v / MAX_KE) * 100));
 
   // --- panel data ---------------------------------------------------------------
+  const balance = result ? bindingBalance(result) : null;
   const markerData = result
     ? (() => {
         const { reactantMarkers, productMarkers } = markersFor(result);
         const arrows: ChartArrow[] = [];
         if (result.kind === 'fission') {
-          arrows.push({ fromA: 235, fromBa: ba(NUCLIDES.U235), toA: 95, toBa: 8.5 });
-          arrows.push({ fromA: 235, fromBa: ba(NUCLIDES.U235), toA: 140, toBa: 8.5 });
-        } else if (result.scored && productMarkers.length > 0) {
+          // heavy nucleus up toward each schematic fragment
+          const heavy = result.reactants.find((id) => NUCLIDES[id].A > 200) ?? 'U235';
+          for (const p of result.products) {
+            if (!p.schematic) continue;
+            arrows.push({
+              fromA: NUCLIDES[heavy].A,
+              fromBa: ba(NUCLIDES[heavy]),
+              toA: p.schematicA ?? 0,
+              toBa: p.schematicBa ?? 8.5,
+            });
+          }
+        } else if (balance) {
+          // Nucleon-weighted average B/A before → after. Its rise times the
+          // number of nucleons is exactly Q (A is conserved).
           const fromA =
             reactantMarkers.reduce((s, m) => s + m.a, 0) / reactantMarkers.length;
-          const fromBa =
-            reactantMarkers.reduce((s, m) => s + m.ba, 0) / reactantMarkers.length;
           const toA = productMarkers.reduce((s, m) => s + m.a, 0) / productMarkers.length;
-          const toBa = productMarkers.reduce((s, m) => s + m.ba, 0) / productMarkers.length;
-          arrows.push({ fromA, fromBa, toA, toBa });
+          arrows.push({ fromA, fromBa: balance.baBefore, toA, toBa: balance.baAfter });
         }
         return { markers: [...reactantMarkers, ...productMarkers] as ChartMarker[], arrows };
       })()
@@ -959,6 +1021,52 @@ export default function Bench() {
             <p className="margin-note">Neutrons do not feel the Coulomb barrier. Ions do.</p>
           </div>
 
+          <div
+            key={nudge}
+            className={`predict-block${nudge > 0 && mustPredict ? ' predict-nudge' : ''}`}
+            role="group"
+            aria-labelledby="predict-title"
+          >
+            <div className="predict-head">
+              <span id="predict-title" className="meter-title">
+                predict: {NUCLIDES[projectile].symbol} → {NUCLIDES[target].symbol}
+              </span>
+              <label className="predict-toggle">
+                <input
+                  type="checkbox"
+                  checked={predictOn}
+                  onChange={(e) => {
+                    setPredictOn(e.target.checked);
+                    if (!e.target.checked) choosePrediction(null);
+                  }}
+                />
+                predict before each shot
+              </label>
+            </div>
+            {predictOn && (
+              <>
+                <div className="chip-row">
+                  {(['out', 'in', 'none'] as Prediction[]).map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`chip predict-chip predict-${p}${prediction === p ? ' chip-active' : ''}`}
+                      aria-pressed={prediction === p}
+                      onClick={() => choosePrediction(prediction === p ? null : p)}
+                    >
+                      {p === 'out' ? 'Energy out (Q > 0)' : p === 'in' ? 'Energy in (Q < 0)' : 'No reaction'}
+                    </button>
+                  ))}
+                </div>
+                <p className="predict-hint">
+                  {prediction
+                    ? `Locked in: ${PREDICTION_LABEL[prediction]}. Now fire.`
+                    : 'Before you fire: will this shot let energy out, need energy put in, or not react at all?'}
+                </p>
+              </>
+            )}
+          </div>
+
           <div className="fire-row">
             <label className="fire-label" htmlFor="fire-ke">
               fire at
@@ -976,13 +1084,19 @@ export default function Bench() {
               }}
             />
             <span className="fire-unit">MeV</span>
-            <button type="button" className="btn" onClick={() => fireAtKe(fireKe)}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => fireAtKe(fireKe)}
+              disabled={mustPredict}
+              title={mustPredict ? 'Make a prediction first' : undefined}
+            >
               Fire at this KE
             </button>
           </div>
 
           <div className="preset-row">
-            <span className="row-label">try these:</span>
+            <span className="row-label">{predictOn ? 'set up:' : 'try these:'}</span>
             {presets.map((p) => (
               <button key={p.label} type="button" className="btn btn-preset" onClick={() => applyPreset(p)}>
                 {p.label}
@@ -1001,7 +1115,22 @@ export default function Bench() {
               </p>
             )}
             {result && (
-              <div className="result">
+              <div className="result" aria-live="polite">
+                {judgement && (
+                  <div className={`judgement judgement-${judgement.grade}`}>
+                    <p className="judgement-head">
+                      <span className="judgement-badge">
+                        {judgement.grade === 'right' ? '✓' : judgement.grade === 'partly' ? '½' : '✗'}
+                      </span>
+                      {judgement.headline}
+                    </p>
+                    <p className="judgement-vs">
+                      You predicted <strong>{PREDICTION_LABEL[judgement.prediction]}</strong>.
+                      Result: <strong>{PREDICTION_LABEL[judgement.outcome]}</strong>.
+                    </p>
+                    <p className="judgement-why">{judgement.why}</p>
+                  </div>
+                )}
                 <p className="channel-name">{result.channelName}</p>
                 <div className={`q-display${result.q !== null && result.q < 0 ? ' q-neg' : ''}`}>
                   {result.q !== null ? (
@@ -1025,6 +1154,15 @@ export default function Bench() {
                   <p className="q-per-nucleon">
                     Q per nucleon: {result.qPerNucleon >= 0 ? '+' : '−'}
                     {Math.abs(result.qPerNucleon).toFixed(2)} MeV
+                  </p>
+                )}
+                {balance && result.q !== null && (
+                  <p className="binding-line">
+                    Average binding per nucleon {balance.baBefore.toFixed(2)} →{' '}
+                    {balance.baAfter.toFixed(2)} MeV. A rise of{' '}
+                    {(balance.baAfter - balance.baBefore).toFixed(2)} MeV × {balance.nucleons}{' '}
+                    nucleons = {result.q >= 0 ? '+' : '−'}
+                    {Math.abs(result.q).toFixed(2)} MeV = Q.
                   </p>
                 )}
                 {result.split && (
@@ -1057,7 +1195,10 @@ export default function Bench() {
                 {markerData && (
                   <BAChart mini markers={markerData.markers} arrows={markerData.arrows} />
                 )}
-                {result.scored && (
+                {(result.kind === 'fission' ||
+                  (result.scored &&
+                    result.reactants.includes('D') &&
+                    result.reactants.includes('T'))) && (
                   <div className="compare-note">
                     <p>
                       Per event, fission (~200 MeV) dwarfs D+T (17.6 MeV). Per nucleon it is the
@@ -1085,6 +1226,24 @@ export default function Bench() {
                 <dt>shots</dt>
                 <dd>{totals.shots}</dd>
               </div>
+              {tally.made > 0 && (
+                <>
+                  <div>
+                    <dt>predictions right</dt>
+                    <dd>
+                      {tally.right} / {tally.made}
+                      {tally.partly > 0 && <span className="muted"> (+{tally.partly} half)</span>}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>streak</dt>
+                    <dd>
+                      {tally.streak}
+                      <span className="muted"> (best {tally.best})</span>
+                    </dd>
+                  </div>
+                </>
+              )}
             </dl>
             <button
               type="button"
@@ -1092,6 +1251,8 @@ export default function Bench() {
               onClick={() => {
                 setTotals({ released: 0, absorbed: 0, shots: 0 });
                 setResult(null);
+                setJudgement(null);
+                setTally(EMPTY_TALLY);
               }}
             >
               Reset

@@ -77,4 +77,5 @@ configuration is needed; everything is client-side.)
 - `src/lib/baCurve.ts` — the illustrative B/A sketch curve drawn on the chart.
 - `src/lib/atomArt.ts` — nucleon-cluster atom rendering (Z protons, A−Z neutrons, orbiting electrons) for the observation chamber.
 - `src/lib/coulombSim.ts` — the Coulomb repulsion flight sim; scaled so a head-on shot turns back exactly when KE < 0.15·B, matching the rules engine.
-- `scripts/check.ts` — an acceptance harness: `node --experimental-strip-types scripts/check.ts` re-checks the Q-values, barrier behaviour, and preset behaviours.
+- `src/lib/predict.ts` — predict-before-you-shoot: turns a shot result into "energy out / energy in / no reaction", grades the student's prediction (right, half right, wrong) and explains the gap, keeping "did the nuclei touch?" (barrier) apart from "what did it release?" (Q).
+- `scripts/check.ts` — an acceptance harness: `npm run check` re-checks the Q-values, barrier behaviour, fission nucleon conservation, the Q = nucleons × Δ⟨B/A⟩ identity, prediction grading, and preset behaviours.
