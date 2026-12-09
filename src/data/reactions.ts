@@ -193,6 +193,29 @@ function scatterResult(
   };
 }
 
+/** Schematic heavy fragment mass number; the light one takes what is left. */
+const HEAVY_FRAGMENT_A = 140;
+/** Schematic fragment B/A, for chart markers only (fission Q stays the fixed 200 MeV). */
+const FRAGMENT_BA = 8.5;
+
+/**
+ * Schematic fission products for a compound nucleus of mass number
+ * `compoundA` (236 for n + U-235). Nucleons are conserved: the light fragment,
+ * the heavy fragment and the emitted neutrons add up to compoundA.
+ */
+function fissionProducts(compoundA: number, neutrons: number): ProductSpec[] {
+  return [
+    {
+      schematic: 'light',
+      count: 1,
+      schematicA: compoundA - HEAVY_FRAGMENT_A - neutrons,
+      schematicBa: FRAGMENT_BA,
+    },
+    { schematic: 'heavy', count: 1, schematicA: HEAVY_FRAGMENT_A, schematicBa: FRAGMENT_BA },
+    { id: 'n', count: neutrons },
+  ];
+}
+
 /**
  * Resolve a shot: target sits on the pedestal, projectile arrives with `ke` MeV.
  */
@@ -224,11 +247,7 @@ export function resolveShot(
         qPerNucleon: 200 / (a.A + b.A),
         note: speed === 'slow' ? COPY.slowFissionNote : COPY.fastU235FissionNote,
         line: 'toward',
-        products: [
-          { schematic: 'light', count: 1, schematicA: 95, schematicBa: 8.5 },
-          { schematic: 'heavy', count: 1, schematicA: 140, schematicBa: 8.5 },
-          { id: 'n', count: fissionNeutrons },
-        ],
+        products: fissionProducts(a.A + b.A, fissionNeutrons),
         fissionNeutrons,
         scored: true,
         reactants,
@@ -247,11 +266,7 @@ export function resolveShot(
           qPerNucleon: 200 / (a.A + b.A),
           note: COPY.fastFissionNote,
           line: 'toward',
-          products: [
-            { schematic: 'light', count: 1, schematicA: 95, schematicBa: 8.5 },
-            { schematic: 'heavy', count: 1, schematicA: 140, schematicBa: 8.5 },
-            { id: 'n', count: fissionNeutrons },
-          ],
+          products: fissionProducts(a.A + b.A, fissionNeutrons),
           fissionNeutrons,
           scored: true,
           reactants,
@@ -441,4 +456,29 @@ export function markersFor(result: ShotResult) {
     return [];
   });
   return { reactantMarkers, productMarkers };
+}
+
+/**
+ * Nucleon-weighted average binding per nucleon before and after a table
+ * reaction: <B/A> = (total BE) / (total A). Because A is conserved,
+ * Q = nucleons × (baAfter − baBefore) exactly, and Q per nucleon is simply
+ * the rise in average B/A. Only for 'reaction' results: fission Q is a fixed
+ * schematic and He4+He4 has no stocked product.
+ */
+export interface BindingBalance {
+  nucleons: number;
+  baBefore: number;
+  baAfter: number;
+}
+
+export function bindingBalance(result: ShotResult): BindingBalance | null {
+  if (result.kind !== 'reaction') return null;
+  if (result.products.some((p) => !p.id)) return null;
+  const nucleons = result.reactants.reduce((s, id) => s + NUCLIDES[id].A, 0);
+  const beBefore = result.reactants.reduce((s, id) => s + NUCLIDES[id].BE_MeV, 0);
+  const beAfter = result.products.reduce(
+    (s, p) => s + NUCLIDES[p.id as NuclideId].BE_MeV * p.count,
+    0
+  );
+  return { nucleons, baBefore: beBefore / nucleons, baAfter: beAfter / nucleons };
 }

@@ -119,7 +119,7 @@ export interface GenerationResult {
  *   - fuel: thermal -> fission (neutron removed, 2 fast neutrons emitted on
  *     random neighbour cells, +200 MeV). fast -> no fission yet; it moves on.
  *   - empty: steps to a random neighbour (keeps its thermal flag).
- * Fast neutrons take TWO neighbour steps per generation (they are fast, so
+ * Fast neutrons take THREE neighbour steps per generation (they are fast, so
  * they range farther and leak out of an unmoderated pile); a fast neutron
  * that lands on water thermalises and stops there. Thermal neutrons take one.
  * Neutrons pushed off the grid are gone.
@@ -162,7 +162,7 @@ export function oneGeneration(state: PileState): GenerationResult {
         }
       } else {
         // Fast neutron on fuel: does not fission until it crosses water.
-        // Fast neutrons take two steps per generation.
+        // Fast neutrons take three steps per generation.
         let cur = n;
         for (let step = 0; step < 3; step++) {
           const next = stepOrNull(cur.r, cur.c);
@@ -182,7 +182,7 @@ export function oneGeneration(state: PileState): GenerationResult {
       continue;
     }
 
-    // Empty cell: keep moving (fast neutrons take two steps).
+    // Empty cell: keep moving (fast neutrons take three steps).
     let cur: Neutron | null = n;
     const steps = n.thermal ? 1 : 3;
     for (let step = 0; step < steps && cur; step++) {
@@ -243,7 +243,7 @@ export const PRESET_ALL_FUEL: PilePreset = {
 
 /**
  * Fuel and water: every fast neutron crosses water within a step and then
- * meets fuel. The pile grows (k ≈ 2 while fuel lasts).
+ * meets fuel. The pile grows (mean k ≈ 1.3–1.5).
  */
 export const PRESET_FUEL_WATER: PilePreset = {
   label: 'fuel and water',
