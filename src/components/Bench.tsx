@@ -26,7 +26,10 @@ import type { SimParams } from '../lib/coulombSim.ts';
 
 const W = 560;
 const H = 760;
-const ANCHOR = { x: 280, y: 655 };
+// projectile rests mid-screen so there is room to drag back in any direction
+const ANCHOR = { x: 280, y: 500 };
+// centre stage for the full-screen "new element" reveal
+const STAGE = { x: 280, y: 320 };
 const TARGET = { x: 280, y: 150 };
 const PULL_PER_MEV = 15;
 const MAX_KE = 20;
@@ -75,6 +78,17 @@ interface ProductObj {
   art: AtomArt | null; // null → loose neutron
 }
 
+/** Neutrons / energy rays shooting out across the whole screen. */
+interface Streak {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  max: number;
+  color: string;
+}
+
 interface Star {
   x: number;
   y: number;
@@ -94,6 +108,7 @@ interface Scene {
   targetFade: number;
   products: ProductObj[];
   sparks: Spark[];
+  streaks: Streak[];
   rings: Ring[];
   texts: FloatTxt[];
   shake: number;
@@ -139,6 +154,7 @@ function freshScene(): Scene {
     targetFade: 1,
     products: [],
     sparks: [],
+    streaks: [],
     rings: [],
     texts: [],
     shake: 0,
@@ -247,7 +263,7 @@ export default function Bench() {
     const scene = sceneRef.current;
     if (scene.phase !== 'idle') return;
     const pos = toCanvas(e);
-    if (Math.hypot(pos.x - ANCHOR.x, pos.y - ANCHOR.y) > 130) return;
+    if (Math.hypot(pos.x - ANCHOR.x, pos.y - ANCHOR.y) > 160) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     scene.phase = 'aiming';
     scene.pullX = pos.x;
@@ -306,6 +322,23 @@ export default function Bench() {
 
   function floatText(s: Scene, x: number, y: number, text: string, color: string, size = 26) {
     s.texts.push({ x, y, text, color, life: 1.5, max: 1.5, size });
+  }
+
+  /** Neutrons (or energy rays) radiating across the whole screen. */
+  function spawnStreaks(s: Scene, x: number, y: number, count: number, palette: string[]) {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const sp = 560 + Math.random() * 320;
+      s.streaks.push({
+        x,
+        y,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp,
+        life: 1.25,
+        max: 1.25,
+        color: palette[i % palette.length],
+      });
+    }
   }
 
   // --- the loop ----------------------------------------------------------------
@@ -368,93 +401,83 @@ export default function Bench() {
             s.phase = 'resolving';
             s.resolveT = 0;
             s.proj = null;
-            s.flash = { x: tx, y: ty, a: 1, color: '#ffe9c4' };
-            s.shake = 11;
-            burst(s, tx, ty, 30, WARM, 330, 1.1, 3.2);
-            burst(s, tx, ty, 18, COLD, 240, 0.9, 2.2);
-            ring(s, tx, ty, 'rgba(255, 210, 125, 0.9)', 340, 4, 0.8);
-            ring(s, tx, ty, 'rgba(224, 104, 64, 0.7)', 220, 3, 1);
-            ring(s, tx, ty, 'rgba(255, 243, 214, 0.5)', 460, 2, 1.1);
-            const prods: ProductObj[] = [];
-            for (const spec of res.products) {
-              for (let i = 0; i < spec.count; i++) {
-                if (spec.schematic === 'light' || spec.schematic === 'heavy') {
-                  const ang = spec.schematic === 'light' ? -0.35 : Math.PI + 0.35;
-                  const sp = spec.schematic === 'light' ? 190 : 140;
-                  prods.push({
-                    x: tx,
-                    y: ty,
-                    vx: Math.cos(ang) * sp,
-                    vy: Math.sin(ang) * sp,
-                    art: artForFragment(spec.schematic),
-                  });
-                } else if (spec.id === 'n') {
-                  const ang = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
-                  prods.push({
-                    x: tx,
-                    y: ty,
-                    vx: Math.cos(ang) * 260,
-                    vy: Math.sin(ang) * 260,
-                    art: null,
-                  });
-                }
-              }
-            }
-            s.products = prods;
-            floatText(s, tx, ty - 60, '+200 MeV', '#ffcf8a', 30);
+            s.flash = { x: STAGE.x, y: STAGE.y, a: 1, color: '#ffe9c4' };
+            s.shake = 12;
+            burst(s, tx, ty, 18, WARM, 300, 0.9, 3);
+            burst(s, STAGE.x, STAGE.y, 34, WARM, 360, 1.2, 3.4);
+            burst(s, STAGE.x, STAGE.y, 16, COLD, 260, 1, 2.4);
+            ring(s, tx, ty, 'rgba(255, 210, 125, 0.9)', 300, 3.5, 0.7);
+            ring(s, STAGE.x, STAGE.y, 'rgba(255, 210, 125, 0.95)', 380, 4.5, 0.9);
+            ring(s, STAGE.x, STAGE.y, 'rgba(255, 243, 214, 0.5)', 520, 2.5, 1.2);
+            // fragments take centre stage; neutrons shoot out across the screen
+            s.products = [
+              { x: STAGE.x - 120, y: STAGE.y, vx: -14, vy: 0, art: artForFragment('light') },
+              { x: STAGE.x + 120, y: STAGE.y, vx: 14, vy: 0, art: artForFragment('heavy') },
+            ];
+            spawnStreaks(s, STAGE.x, STAGE.y, (res.fissionNeutrons ?? 2) * 2 + 2, COLD);
+            floatText(s, STAGE.x, STAGE.y - 140, 'fission!', '#ffcf8a', 22);
+            floatText(s, STAGE.x, STAGE.y + 160, '+200 MeV', '#ffcf8a', 36);
           } else if (res.kind === 'reaction') {
             s.phase = 'resolving';
             s.resolveT = 0;
             s.proj = null;
-            s.flash = { x: tx, y: ty, a: 0.85, color: '#ffe9c4' };
-            s.shake = 7;
-            burst(s, tx, ty, 22, WARM, 260, 0.9, 2.8);
-            burst(s, tx, ty, 8, COLD, 180, 0.7, 2);
-            ring(s, tx, ty, 'rgba(255, 210, 125, 0.85)', 260, 3.5, 0.7);
-            ring(s, tx, ty, 'rgba(255, 243, 214, 0.45)', 380, 2, 0.9);
-            const prods: ProductObj[] = [];
-            let slot = 0;
+            s.flash = { x: STAGE.x, y: STAGE.y, a: 0.95, color: '#ffe9c4' };
+            s.shake = 8;
+            burst(s, tx, ty, 16, WARM, 280, 0.8, 2.8);
+            burst(s, STAGE.x, STAGE.y, 26, WARM, 320, 1, 3);
+            burst(s, STAGE.x, STAGE.y, 10, COLD, 220, 0.8, 2.2);
+            ring(s, STAGE.x, STAGE.y, 'rgba(255, 210, 125, 0.9)', 320, 4, 0.8);
+            ring(s, STAGE.x, STAGE.y, 'rgba(255, 243, 214, 0.5)', 460, 2, 1);
+            // the new element takes centre stage; neutrons shoot out
+            const stageItems: ProductObj[] = [];
+            let neutrons = 0;
             for (const spec of res.products) {
-              for (let i = 0; i < spec.count; i++) {
-                const ang = -0.6 + slot * 1.05;
-                if (spec.id && spec.id !== 'n') {
-                  prods.push({
-                    x: tx,
-                    y: ty,
-                    vx: Math.cos(ang) * 150,
-                    vy: Math.sin(ang) * 130,
-                    art: artForNuclide(spec.id),
-                  });
-                } else {
-                  prods.push({
-                    x: tx,
-                    y: ty,
-                    vx: Math.cos(ang + 0.5) * 240,
-                    vy: Math.sin(ang + 0.5) * 240,
-                    art: null,
-                  });
+              if (spec.id === 'n') {
+                neutrons += spec.count;
+              } else if (spec.id) {
+                for (let i = 0; i < spec.count; i++) {
+                  stageItems.push({ x: 0, y: 0, vx: 0, vy: 0, art: artForNuclide(spec.id) });
                 }
-                slot++;
               }
             }
-            s.products = prods;
+            const nItems = stageItems.length;
+            stageItems.forEach((p, i) => {
+              p.x = STAGE.x + (nItems === 1 ? 0 : (i - (nItems - 1) / 2) * 130);
+              p.y = STAGE.y;
+              p.vx = (i - (nItems - 1) / 2) * 6;
+            });
+            s.products = stageItems;
+            if (neutrons > 0) {
+              spawnStreaks(s, STAGE.x, STAGE.y, neutrons * 2 + 2, COLD);
+            } else {
+              // aneutronic: golden energy rays instead
+              spawnStreaks(s, STAGE.x, STAGE.y, 6, WARM);
+            }
+            const name = res.products
+              .map((p) =>
+                p.id ? NUCLIDES[p.id].symbol : p.schematic === 'light' ? 'light frag.' : 'heavy frag.'
+              )
+              .join(' + ');
+            floatText(s, STAGE.x, STAGE.y - 140, name, '#c9d2f2', 22);
             if (res.q !== null) {
-              floatText(s, tx, ty - 56, `+${res.q.toFixed(1)} MeV`, '#ffcf8a', 28);
+              floatText(s, STAGE.x, STAGE.y + 160, `+${res.q.toFixed(1)} MeV`, '#ffcf8a', 36);
             }
           } else if (res.kind === 'be8') {
             s.phase = 'resolving';
             s.resolveT = 0;
             s.proj = null;
-            s.flash = { x: tx, y: ty, a: 0.6, color: '#bcd6ff' };
-            s.shake = 4;
-            burst(s, tx, ty, 16, COLD, 200, 0.9, 2.4);
-            ring(s, tx, ty, 'rgba(157, 184, 255, 0.8)', 200, 3, 0.8);
+            s.flash = { x: STAGE.x, y: STAGE.y, a: 0.7, color: '#bcd6ff' };
+            s.shake = 5;
+            burst(s, STAGE.x, STAGE.y, 18, COLD, 240, 1, 2.6);
+            ring(s, STAGE.x, STAGE.y, 'rgba(157, 184, 255, 0.85)', 260, 3.5, 0.9);
             const heArt = artForNuclide('He4');
             s.products = [
-              { x: tx, y: ty, vx: -170, vy: -70, art: heArt },
-              { x: tx, y: ty, vx: 170, vy: 70, art: heArt },
+              { x: STAGE.x - 90, y: STAGE.y, vx: -20, vy: 0, art: heArt },
+              { x: STAGE.x + 90, y: STAGE.y, vx: 20, vy: 0, art: heArt },
             ];
-            floatText(s, tx, ty - 56, '−0.09 MeV', '#9db8ff', 24);
+            spawnStreaks(s, STAGE.x, STAGE.y, 6, COLD);
+            floatText(s, STAGE.x, STAGE.y - 140, 'Be-8 falls apart', '#9db8ff', 20);
+            floatText(s, STAGE.x, STAGE.y + 160, '−0.09 MeV', '#9db8ff', 30);
           } else if (res.kind === 'capture') {
             // neutron swallowed: soft pulse, no deflection
             ring(s, tx, ty, 'rgba(111, 211, 255, 0.8)', 130, 2.5, 0.7);
@@ -544,6 +567,12 @@ export default function Bench() {
         sp.life -= dt;
       }
       s.sparks = s.sparks.filter((sp) => sp.life > 0);
+      for (const st of s.streaks) {
+        st.x += st.vx * dt;
+        st.y += st.vy * dt;
+        st.life -= dt;
+      }
+      s.streaks = s.streaks.filter((st) => st.life > 0);
       for (const r of s.rings) {
         r.r += r.vr * dt;
         r.life -= dt;
@@ -613,11 +642,28 @@ export default function Bench() {
         hot: Math.max(0, hot),
       });
 
-      // products
+      // beam from the impact point down to the stage
+      if (s.phase === 'resolving' && s.resolveT < 0.35) {
+        const ba2 = 1 - s.resolveT / 0.35;
+        ctx.strokeStyle = `rgba(255, 210, 125, ${0.8 * ba2})`;
+        ctx.lineWidth = 3 + 5 * ba2;
+        ctx.beginPath();
+        ctx.moveTo(TARGET.x, TARGET.y);
+        ctx.lineTo(STAGE.x, STAGE.y);
+        ctx.stroke();
+      }
+
+      // products (centre-stage reveal, scaled up)
       const appear = s.phase === 'resolving' ? Math.min(1, s.resolveT * 2.2) : 1;
+      const revealT = Math.min(1, s.resolveT / 0.45);
+      const revealScale = 1.5 * (1 - Math.pow(1 - revealT, 3));
       for (const p of s.products) {
         if (p.art) {
-          drawAtom(ctx, p.art, p.x, p.y, s.time, { alpha: appear, showLabel: true });
+          drawAtom(ctx, p.art, p.x, p.y, s.time, {
+            alpha: appear,
+            showLabel: true,
+            scale: revealScale,
+          });
         } else {
           drawLooseNucleon(ctx, p.x, p.y, s.time, { alpha: appear });
         }
@@ -643,30 +689,27 @@ export default function Bench() {
         drawAtom(ctx, pArt, s.proj.x, s.proj.y, s.time, { showLabel: false });
       }
 
-      // launcher (slingshot posts + band)
+      // launch pad: no slingshot — drag the marble itself, release to fire
       const pulling = s.phase === 'aiming';
-      const projPos = pulling ? { x: s.pullX, y: s.pullY } : { x: ANCHOR.x, y: ANCHOR.y };
-      ctx.strokeStyle = '#7c88b8';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y - 44);
-      ctx.lineTo(ANCHOR.x - 26, ANCHOR.y + 44);
-      ctx.stroke();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = pulling ? '#c4552a' : '#5a6690';
-      ctx.beginPath();
-      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y - 38);
-      ctx.lineTo(projPos.x, projPos.y);
-      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y + 38);
-      ctx.lineTo(projPos.x, projPos.y);
-      ctx.stroke();
       if (s.phase === 'idle' || pulling) {
+        const pos = pulling ? { x: s.pullX, y: s.pullY } : { x: ANCHOR.x, y: ANCHOR.y };
+        if (!pulling) {
+          ctx.setLineDash([7, 7]);
+          ctx.strokeStyle = 'rgba(140, 170, 255, 0.35)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(ANCHOR.x, ANCHOR.y, 52, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
         const pArt = artForNuclide(s.projId);
-        drawAtom(ctx, pArt, projPos.x, projPos.y, s.time, { showLabel: false });
-        ctx.fillStyle = 'rgba(201, 210, 242, 0.75)';
-        ctx.font = '600 13px "Source Sans 3", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('projectile', ANCHOR.x - 20, ANCHOR.y + 74);
+        drawAtom(ctx, pArt, pos.x, pos.y, s.time, { showLabel: false });
+        if (!pulling) {
+          ctx.fillStyle = 'rgba(201, 210, 242, 0.65)';
+          ctx.font = '600 13px "Source Sans 3", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('drag the marble back · release to fire', ANCHOR.x, ANCHOR.y + 82);
+        }
       }
 
       // aim preview: curved dotted path under Coulomb force
@@ -697,6 +740,20 @@ export default function Bench() {
         ctx.beginPath();
         ctx.arc(sp.x, sp.y, sp.size * (sp.life / sp.max) + 0.5, 0, Math.PI * 2);
         ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // neutrons / energy rays streaking across the whole screen
+      for (const st of s.streaks) {
+        const a = Math.max(0, st.life / st.max);
+        ctx.globalAlpha = a * 0.9;
+        ctx.strokeStyle = st.color;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(st.x - st.vx * 0.07, st.y - st.vy * 0.07);
+        ctx.lineTo(st.x, st.y);
+        ctx.stroke();
+        drawLooseNucleon(ctx, st.x, st.y, s.time, { alpha: a, scale: 0.7 });
       }
       ctx.globalAlpha = 1;
 

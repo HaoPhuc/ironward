@@ -7,15 +7,15 @@ import { NUCLIDES } from '../data/nuclei.ts';
 import type { NuclideId } from '../data/nuclei.ts';
 
 export const COLORS = {
-  proton: '#e06840',
-  protonRim: '#7e2c10',
-  neutron: '#93a7cc',
-  neutronRim: '#43527a',
+  proton: '#e2572f',
+  protonRim: '#7c230b',
+  neutron: '#8ba0c9',
+  neutronRim: '#3c4a73',
   electron: '#6fd3ff',
-  orbit: 'rgba(111, 211, 255, 0.16)',
-  ballEdge: 'rgba(111, 211, 255, 0.3)',
-  ballTop: '#2e3966',
-  ballBottom: '#141a36',
+  orbit: 'rgba(140, 190, 255, 0.2)',
+  ballEdge: 'rgba(150, 180, 255, 0.5)',
+  ballTop: '#273059',
+  ballBottom: '#0d1128',
   label: '#c9d2f2',
 };
 
@@ -85,12 +85,13 @@ export function getAtomArt(
     nucleons.push({ dx: 0, dy: 0, proton: Z > 0 });
   } else {
     // Sunflower packing with golden angle + jitter, then a seeded shuffle
-    // decides which dots are protons (exactly Z of them).
+    // decides which dots are protons (exactly Z of them). Tight packing so
+    // the ball reads as solid.
     const pts: Array<{ dx: number; dy: number }> = [];
     const golden = 2.39996323;
     for (let i = 0; i < A; i++) {
       const t = A === 1 ? 0 : i / (A - 1);
-      const rad = R * 0.74 * Math.sqrt(t);
+      const rad = R * 0.8 * Math.sqrt(t);
       const ang = i * golden + (rnd() - 0.5) * 0.22;
       pts.push({
         dx: rad * Math.cos(ang) + (rnd() - 0.5) * R * 0.05,
@@ -106,7 +107,9 @@ export function getAtomArt(
     pts.forEach((p, i) => nucleons.push({ ...p, proton: protonSet.has(i) }));
   }
 
-  const rn = A <= 1 ? R * 0.82 : Math.max(1.7, (R * 0.74) / (0.62 + 0.72 * Math.sqrt(A - 1)));
+  const rn = A <= 1
+    ? R * 0.85
+    : Math.min(R * 0.5, Math.max(1.9, (R * 0.8) / (0.5 + 0.62 * Math.sqrt(A - 1))));
 
   // Electrons: at most 14 shown, on up to 3 shells.
   const shown = Math.min(Z, 14);
@@ -169,20 +172,27 @@ function drawNucleon(
     ctx.fill();
     return;
   }
-  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.15, x, y, r);
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.12, x, y, r);
   if (proton) {
-    g.addColorStop(0, '#f59873');
-    g.addColorStop(0.55, COLORS.proton);
+    g.addColorStop(0, '#f7a075');
+    g.addColorStop(0.45, COLORS.proton);
     g.addColorStop(1, COLORS.protonRim);
   } else {
-    g.addColorStop(0, '#c3d2ec');
-    g.addColorStop(0.55, COLORS.neutron);
+    g.addColorStop(0, '#c4d2ea');
+    g.addColorStop(0.45, COLORS.neutron);
     g.addColorStop(1, COLORS.neutronRim);
   }
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
+  // specular dot: makes each nucleon read as a solid marble
+  if (r >= 3) {
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+    ctx.beginPath();
+    ctx.arc(x - r * 0.32, y - r * 0.38, r * 0.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 export interface DrawAtomOpts {
