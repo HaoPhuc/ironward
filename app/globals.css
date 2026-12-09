@@ -187,9 +187,17 @@ body {
 
 /* ---- bench ---- */
 .bench-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
-  gap: 20px;
+  display: flex;
+  gap: 22px;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.bench-main {
+  flex: 0 1 540px;
+  width: 100%;
+  max-width: 540px;
 }
 
 .bench-canvas {
@@ -224,6 +232,91 @@ body {
   letter-spacing: 1.2px;
   color: rgba(201, 210, 242, 0.6);
   pointer-events: none;
+}
+
+/* ---- corner marble pickers ---- */
+.chamber-picker {
+  position: absolute;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(13, 18, 48, 0.92);
+  border: 1.5px solid #3a4680;
+  border-radius: 12px;
+  padding: 8px;
+  max-width: 46%;
+}
+
+.chamber-picker-left {
+  left: 12px;
+}
+
+.chamber-picker-right {
+  right: 12px;
+}
+
+.picker-toggle {
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: #1a2150;
+  color: var(--paper);
+  border: 1.5px solid #4a588f;
+  border-radius: 10px;
+  padding: 6px 14px;
+  cursor: pointer;
+  min-width: 92px;
+}
+
+.picker-toggle:hover {
+  border-color: var(--accent);
+}
+
+.picker-role {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 1.2px;
+  color: rgba(201, 210, 242, 0.65);
+}
+
+.picker-sym {
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffd27d;
+}
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.picker-chip {
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  background: #1a2150;
+  color: #c9d2f2;
+  border: 1.5px solid #4a588f;
+  border-radius: 8px;
+  padding: 5px 4px;
+  cursor: pointer;
+}
+
+.picker-chip:hover {
+  border-color: var(--accent);
+  color: #ffd27d;
+}
+
+.picker-chip-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff3d6;
 }
 
 .meter-block {
@@ -310,6 +403,8 @@ body {
 }
 
 .bench-side {
+  flex: 1 1 320px;
+  max-width: 430px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -881,7 +976,6 @@ fieldset.control {
 
 /* ---- narrow screens ---- */
 @media (max-width: 900px) {
-  .bench-grid,
   .plasma-grid,
   .pile-grid-wrap {
     grid-template-columns: 1fr;

@@ -1,11 +1,11 @@
 'use client';
 
-// Bench mode — the observation chamber.
-// A slingshot on the left, a target atom held in a glowing trap on the right.
-// Charged shots fly under a real Coulomb repulsion (see src/lib/coulombSim.ts),
-// so slow shots curve away and fast shots climb the barrier and slow down.
-// Successful hits play fusion / fission scenes. The rules engine is
-// src/data/reactions.ts, unchanged; the canvas is never the only way to fire.
+// Portrait observation chamber: launcher at the bottom, target in a trap at
+// the top, element pickers in the bottom corners. Charged shots fly under a
+// real Coulomb repulsion (see src/lib/coulombSim.ts), so slow shots curve away
+// and fast shots climb the barrier and slow down. Successful hits play
+// fusion / fission scenes. The rules engine is src/data/reactions.ts,
+// unchanged; the canvas is never the only way to fire.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NUCLIDES, TRAY_ORDER, ba } from '../data/nuclei.ts';
@@ -24,11 +24,11 @@ import type { AtomArt } from '../lib/atomArt.ts';
 import { advance, previewPath, simParamsFor, speedFor } from '../lib/coulombSim.ts';
 import type { SimParams } from '../lib/coulombSim.ts';
 
-const W = 960;
-const H = 430;
-const ANCHOR = { x: 175, y: 290 };
-const TARGET = { x: 770, y: 280 };
-const PULL_PER_MEV = 16;
+const W = 560;
+const H = 760;
+const ANCHOR = { x: 280, y: 655 };
+const TARGET = { x: 280, y: 150 };
+const PULL_PER_MEV = 15;
 const MAX_KE = 20;
 
 const WARM = ['#ffd27d', '#ffb36b', '#e06840', '#fff3d6'];
@@ -168,6 +168,7 @@ export default function Bench() {
   const [result, setResult] = useState<ShotResult | null>(null);
   const [totals, setTotals] = useState({ released: 0, absorbed: 0, shots: 0 });
   const [fireKe, setFireKe] = useState(5);
+  const [picker, setPicker] = useState<'none' | 'proj' | 'target'>('none');
 
   const selectTarget = (id: NuclideId) => {
     selRef.current.target = id;
@@ -354,7 +355,7 @@ export default function Bench() {
           s.proj.x += s.proj.vx * dt;
           s.proj.y += s.proj.vy * dt;
           mark(s.proj.x, s.proj.y);
-          contact = Math.hypot(s.proj.x - tx, s.proj.y - ty) <= tArt.R + 7;
+          contact = Math.hypot(s.proj.x - tx, s.proj.y - ty) <= tArt.R + pArt.R;
         }
 
         if (contact && !s.scatterDone) {
@@ -595,11 +596,11 @@ export default function Bench() {
       ctx.strokeStyle = 'rgba(196, 85, 42, 0.75)';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.ellipse(TARGET.x, TARGET.y + 58, 66, 14, 0, 0, Math.PI * 2);
+      ctx.ellipse(TARGET.x, TARGET.y + 72, 86, 18, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = 'rgba(196, 85, 42, 0.28)';
       ctx.beginPath();
-      ctx.ellipse(TARGET.x, TARGET.y + 58, 88, 20, 0, 0, Math.PI * 2);
+      ctx.ellipse(TARGET.x, TARGET.y + 72, 112, 25, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
 
@@ -812,8 +813,70 @@ export default function Bench() {
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
-              aria-label="Slingshot observation chamber. Drag the projectile back and release to fire, or use the presets and the fire button. Charged shots curve under Coulomb repulsion."
+              aria-label="Vertical slingshot observation chamber. Drag the projectile back and release to fire, choose marbles with the corner pickers, or use the presets and the fire button. Charged shots curve under Coulomb repulsion."
             />
+
+            {/* marble picker — projectile, bottom-left corner */}
+            <div className="chamber-picker chamber-picker-left">
+              <button
+                type="button"
+                className="picker-toggle"
+                onClick={() => setPicker(picker === 'proj' ? 'none' : 'proj')}
+                aria-expanded={picker === 'proj'}
+              >
+                <span className="picker-role">projectile</span>
+                <span className="picker-sym">{NUCLIDES[projectile].symbol}</span>
+              </button>
+              {picker === 'proj' && (
+                <div className="picker-grid">
+                  {TRAY_ORDER.map((id) => (
+                    <button
+                      key={`pk-p-${id}`}
+                      type="button"
+                      className={`picker-chip${projectile === id ? ' picker-chip-active' : ''}`}
+                      aria-pressed={projectile === id}
+                      onClick={() => {
+                        selectProjectile(id);
+                        setPicker('none');
+                      }}
+                    >
+                      {NUCLIDES[id].symbol}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* marble picker — target, bottom-right corner */}
+            <div className="chamber-picker chamber-picker-right">
+              <button
+                type="button"
+                className="picker-toggle"
+                onClick={() => setPicker(picker === 'target' ? 'none' : 'target')}
+                aria-expanded={picker === 'target'}
+              >
+                <span className="picker-role">target</span>
+                <span className="picker-sym">{NUCLIDES[target].symbol}</span>
+              </button>
+              {picker === 'target' && (
+                <div className="picker-grid">
+                  {TRAY_ORDER.map((id) => (
+                    <button
+                      key={`pk-t-${id}`}
+                      type="button"
+                      className={`picker-chip${target === id ? ' picker-chip-active' : ''}`}
+                      aria-pressed={target === id}
+                      onClick={() => {
+                        selectTarget(id);
+                        setPicker('none');
+                      }}
+                    >
+                      {NUCLIDES[id].symbol}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="meter-block">
@@ -991,40 +1054,6 @@ export default function Bench() {
           Sketch of the binding-energy curve. Dots use the table. Ni-62 is the actual maximum;
           Fe-56 is the iron peak students should aim at.
         </figcaption>
-      </div>
-
-      <div className="tray-block">
-        <h3 className="panel-title">tray — first pick sets the target, second sets the projectile</h3>
-        <div className="tray">
-          <div className="tray-row">
-            <span className="row-label">target:</span>
-            {TRAY_ORDER.map((id) => (
-              <button
-                key={`t-${id}`}
-                type="button"
-                className={`chip${target === id ? ' chip-active' : ''}`}
-                onClick={() => selectTarget(id)}
-                aria-pressed={target === id}
-              >
-                {NUCLIDES[id].symbol}
-              </button>
-            ))}
-          </div>
-          <div className="tray-row">
-            <span className="row-label">projectile:</span>
-            {TRAY_ORDER.map((id) => (
-              <button
-                key={`p-${id}`}
-                type="button"
-                className={`chip${projectile === id ? ' chip-active' : ''}`}
-                onClick={() => selectProjectile(id)}
-                aria-pressed={projectile === id}
-              >
-                {NUCLIDES[id].symbol}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
     </section>
   );

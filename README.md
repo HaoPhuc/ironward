@@ -29,7 +29,7 @@ Three modes:
 
 | Mode | What it teaches |
 | --- | --- |
-| **Bench** | The main slingshot game in a starfield "observation chamber". Nuclei are drawn as balls of protons and neutrons with orbiting electrons. Charged shots fly under a simulated Coulomb repulsion — slow shots visibly curve away, fast shots climb the barrier — with a live trajectory preview while aiming, and full fusion/fission effect scenes on successful hits. Scatters, capture, and failed past-iron attempts are all shown. |
+| **Bench** | The main slingshot game in a portrait starfield "observation chamber": launcher at the bottom, target in a trap at the top, and marble (element) pickers in the bottom corners. Nuclei are drawn as balls of protons and neutrons with orbiting electrons. Charged shots fly under a simulated Coulomb repulsion — slow shots visibly curve away, fast shots climb the barrier — with a live trajectory preview while aiming, and full fusion/fission effect scenes on successful hits. Scatters, capture, and failed past-iron attempts are all shown. |
 | **Plasma** | Why you cannot just keep flicking cold deuterons: reactivity vs temperature, bremsstrahlung, transport losses, heater power, Q_plasma, and the triple product. A shape-of-the-lesson sketch, not a design code. |
 | **Pile** | A schematic 6×6 classroom pile: rods eat neutrons, water slows them, thermal neutrons fission U-235, and k tells you whether the pile dies, sits steady, or runs away. |
 

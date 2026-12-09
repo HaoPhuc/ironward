@@ -20,7 +20,7 @@ export const COLORS = {
 };
 
 export function discR(A: number): number {
-  return Math.min(26, 9 + 2.6 * Math.cbrt(A));
+  return Math.min(44, 13 + 4.2 * Math.cbrt(A));
 }
 
 function mulberry32(seed: number) {
@@ -279,7 +279,7 @@ export function drawLooseNucleon(
 ) {
   const scale = opts.scale ?? 1;
   const alpha = opts.alpha ?? 1;
-  const r = 7 * scale;
+  const r = 10 * scale;
   ctx.save();
   ctx.globalAlpha = alpha;
   if (opts.trailPulse && opts.trailPulse > 0) {
