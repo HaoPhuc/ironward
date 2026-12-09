@@ -1,9 +1,11 @@
 'use client';
 
-// Bench mode: the main game. A slingshot on the left, a target pedestal on the
-// right. Pull back, release, and the shot resolves by the rules in
-// src/data/reactions.ts. The canvas is never the only way to fire: presets and
-// a "Fire at this KE" button cover keyboard and touch-less use.
+// Bench mode — the observation chamber.
+// A slingshot on the left, a target atom held in a glowing trap on the right.
+// Charged shots fly under a real Coulomb repulsion (see src/lib/coulombSim.ts),
+// so slow shots curve away and fast shots climb the barrier and slow down.
+// Successful hits play fusion / fission scenes. The rules engine is
+// src/data/reactions.ts, unchanged; the canvas is never the only way to fire.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NUCLIDES, TRAY_ORDER, ba } from '../data/nuclei.ts';
@@ -12,95 +14,149 @@ import { barrierFor, markersFor, resolveShot } from '../data/reactions.ts';
 import type { ShotResult } from '../data/reactions.ts';
 import BAChart from './BAChart.tsx';
 import type { ChartArrow, ChartMarker } from './BAChart.tsx';
+import {
+  artForFragment,
+  artForNuclide,
+  drawAtom,
+  drawLooseNucleon,
+} from '../lib/atomArt.ts';
+import type { AtomArt } from '../lib/atomArt.ts';
+import { advance, previewPath, simParamsFor, speedFor } from '../lib/coulombSim.ts';
+import type { SimParams } from '../lib/coulombSim.ts';
 
 const W = 960;
 const H = 430;
-const ANCHOR = { x: 175, y: 300 };
-const PEDESTAL = { x: 775, y: 330 }; // top face of the pedestal block
-const PULL_PER_MEV = 16; // px of pull per MeV, 0..20 MeV
+const ANCHOR = { x: 175, y: 290 };
+const TARGET = { x: 770, y: 280 };
+const PULL_PER_MEV = 16;
 const MAX_KE = 20;
 
-function discR(A: number): number {
-  return Math.min(26, 9 + 2.6 * Math.cbrt(A));
-}
+const WARM = ['#ffd27d', '#ffb36b', '#e06840', '#fff3d6'];
+const COLD = ['#6fd3ff', '#9db8ff', '#d6e6ff'];
+const GRAY = ['#cfd2da', '#9aa0ad', '#e8e8ee'];
 
-interface Flying {
+interface Spark {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  ke: number;
-  id: NuclideId;
+  life: number;
+  max: number;
+  size: number;
+  color: string;
 }
 
-interface ProductDisc {
+interface Ring {
   x: number;
   y: number;
   r: number;
-  label: string;
-  hollow: boolean;
+  vr: number;
+  life: number;
+  max: number;
+  color: string;
+  width: number;
+}
+
+interface FloatTxt {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  max: number;
+  size: number;
+}
+
+interface ProductObj {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  art: AtomArt | null; // null → loose neutron
+}
+
+interface Star {
+  x: number;
+  y: number;
+  r: number;
+  tw: number;
+  sp: number;
 }
 
 interface Scene {
   phase: 'idle' | 'aiming' | 'flying' | 'resolving';
-  flying: Flying | null;
+  proj: { x: number; y: number; vx: number; vy: number; ke: number; id: NuclideId } | null;
+  params: SimParams | null;
+  launchKe: number;
+  scatterDone: boolean;
+  trail: Array<{ x: number; y: number }>;
+  resolveT: number;
+  targetFade: number;
+  products: ProductObj[];
+  sparks: Spark[];
+  rings: Ring[];
+  texts: FloatTxt[];
+  shake: number;
+  flash: { x: number; y: number; a: number; color: string } | null;
+  missT: number;
+  missText: string;
+  targetId: NuclideId;
+  projId: NuclideId;
   pullX: number;
   pullY: number;
-  resolveT: number;
-  reactantsFade: number;
-  products: ProductDisc[];
-  result: ShotResult | null;
-  missNoteT: number;
-  targetId: NuclideId;
-  projectileId: NuclideId;
+  time: number;
+  stars: Star[];
 }
 
-function drawDisc(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  r: number,
-  label: string,
-  opts: { hollow?: boolean; alpha?: number; accent?: boolean } = {}
-) {
-  const alpha = opts.alpha ?? 1;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  if (opts.hollow) {
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = opts.accent ? '#c4552a' : '#1c1915';
-    ctx.stroke();
-  } else {
-    ctx.fillStyle = '#1c1915';
-    ctx.fill();
-    if (r >= 10) {
-      ctx.fillStyle = '#f3efe6';
-      ctx.font = `600 ${Math.max(11, Math.round(r * 0.62))}px "Source Sans 3", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(label, x, y + 1);
-    }
+function makeStars(): Star[] {
+  const stars: Star[] = [];
+  let s = 42;
+  const rnd = () => {
+    s = (s * 16807) % 2147483647;
+    return s / 2147483647;
+  };
+  for (let i = 0; i < 110; i++) {
+    stars.push({
+      x: rnd() * W,
+      y: rnd() * H,
+      r: 0.5 + rnd() * 1.2,
+      tw: rnd() * Math.PI * 2,
+      sp: 0.5 + rnd() * 1.8,
+    });
   }
-  ctx.restore();
+  return stars;
+}
+
+function freshScene(): Scene {
+  return {
+    phase: 'idle',
+    proj: null,
+    params: null,
+    launchKe: 0,
+    scatterDone: false,
+    trail: [],
+    resolveT: 0,
+    targetFade: 1,
+    products: [],
+    sparks: [],
+    rings: [],
+    texts: [],
+    shake: 0,
+    flash: null,
+    missT: 0,
+    missText: '',
+    targetId: 'T',
+    projId: 'D',
+    pullX: ANCHOR.x,
+    pullY: ANCHOR.y,
+    time: 0,
+    stars: makeStars(),
+  };
 }
 
 export default function Bench() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sceneRef = useRef<Scene>({
-    phase: 'idle',
-    flying: null,
-    pullX: ANCHOR.x,
-    pullY: ANCHOR.y,
-    resolveT: 0,
-    reactantsFade: 1,
-    products: [],
-    result: null,
-    missNoteT: 0,
-    targetId: 'T',
-    projectileId: 'D',
-  });
+  const sceneRef = useRef<Scene>(freshScene());
   const selRef = useRef<{ target: NuclideId; projectile: NuclideId }>({
     target: 'T',
     projectile: 'D',
@@ -111,7 +167,6 @@ export default function Bench() {
   const [aiming, setAiming] = useState(false);
   const [result, setResult] = useState<ShotResult | null>(null);
   const [totals, setTotals] = useState({ released: 0, absorbed: 0, shots: 0 });
-  const [missNote, setMissNote] = useState('');
   const [fireKe, setFireKe] = useState(5);
 
   const selectTarget = (id: NuclideId) => {
@@ -123,7 +178,6 @@ export default function Bench() {
     setProjectile(id);
   };
 
-  // --- resolving a hit ------------------------------------------------------
   const applyResult = useCallback((res: ShotResult) => {
     setResult(res);
     if (res.scored && res.q !== null) {
@@ -135,103 +189,44 @@ export default function Bench() {
     }
   }, []);
 
-  const handleHit = useCallback(
-    (ke: number) => {
-      const { target: t, projectile: p } = selRef.current;
-      const res = resolveShot(t, p, ke);
-      const scene = sceneRef.current;
-      scene.result = res;
-
-      const scatterish =
-        res.kind === 'rutherford' ||
-        res.kind === 'no-reaction' ||
-        res.kind === 'costs-more' ||
-        res.kind === 'past-iron' ||
-        res.kind === 'capture';
-
-      if (scatterish) {
-        // Deflect the projectile: it survives, nothing is produced.
-        const f = scene.flying;
-        if (f) {
-          const turn = (Math.random() * 80 + 50) * (Math.PI / 180) * (Math.random() < 0.5 ? 1 : -1);
-          const cos = Math.cos(turn);
-          const sin = Math.sin(turn);
-          scene.flying = {
-            ...f,
-            vx: f.vx * cos - f.vy * sin,
-            vy: f.vx * sin + f.vy * cos,
-          };
-          scene.phase = 'flying';
-        } else {
-          scene.phase = 'idle';
-        }
-        applyResult(res);
-        return;
-      }
-
-      // Reaction: fade reactants, lay out the products, count up the yield.
-      const prods: ProductDisc[] = [];
-      let slot = 0;
-      for (const pSpec of res.products) {
-        for (let i = 0; i < pSpec.count; i++) {
-          const angle = -0.5 + slot * 0.55;
-          const dist = 70 + 26 * Math.sin(slot * 1.7);
-          const px = PEDESTAL.x + dist * Math.cos(angle);
-          const py = PEDESTAL.y - 20 + dist * Math.sin(angle) * 0.7;
-          if (pSpec.id) {
-            const n = NUCLIDES[pSpec.id];
-            prods.push({
-              x: px,
-              y: py,
-              r: pSpec.id === 'n' ? 11 : discR(n.A),
-              label: n.symbol,
-              hollow: n.Z === 0,
-            });
-          } else {
-            prods.push({
-              x: px,
-              y: py,
-              r: pSpec.schematic === 'heavy' ? 27 : 21,
-              label: pSpec.schematic === 'heavy' ? 'heavy frag.' : 'light frag.',
-              hollow: false,
-            });
-          }
-          slot++;
-        }
-      }
-      scene.products = prods;
-      scene.resolveT = 0;
-      scene.reactantsFade = 1;
-      scene.phase = 'resolving';
-      scene.flying = null;
-      applyResult(res);
-    },
-    [applyResult]
-  );
-
-  const launch = useCallback(
-    (ke: number, dirX: number, dirY: number) => {
-      const scene = sceneRef.current;
-      if (scene.phase === 'flying' || scene.phase === 'resolving') return;
-      const speed = 380 + 70 * ke;
-      scene.flying = {
-        x: ANCHOR.x,
-        y: ANCHOR.y,
-        vx: dirX * speed,
-        vy: dirY * speed,
-        ke,
-        id: selRef.current.projectile,
-      };
-      scene.phase = 'flying';
-      setTotals((t) => ({ ...t, shots: t.shots + 1 }));
-    },
-    []
-  );
+  const launch = useCallback((ke: number, dirX: number, dirY: number) => {
+    const scene = sceneRef.current;
+    if (scene.phase === 'flying' || scene.phase === 'resolving') return;
+    const speed = speedFor(ke);
+    scene.proj = {
+      x: ANCHOR.x,
+      y: ANCHOR.y,
+      vx: dirX * speed,
+      vy: dirY * speed,
+      ke,
+      id: selRef.current.projectile,
+    };
+    scene.params = simParamsFor(selRef.current.target, selRef.current.projectile);
+    scene.launchKe = ke;
+    scene.scatterDone = false;
+    scene.trail = [];
+    scene.phase = 'flying';
+    // small launch ring
+    scene.rings.push({
+      x: ANCHOR.x,
+      y: ANCHOR.y,
+      r: 10,
+      vr: 90,
+      life: 0.4,
+      max: 0.4,
+      color: 'rgba(111, 211, 255, 0.7)',
+      width: 2,
+    });
+    setTotals((t) => ({ ...t, shots: t.shots + 1 }));
+  }, []);
 
   const fireAtKe = useCallback(
     (ke: number) => {
-      const dx = PEDESTAL.x - ANCHOR.x;
-      const dy = PEDESTAL.y - ANCHOR.y;
+      // aim at the target with a touch of jitter so the Coulomb curve shows
+      const jx = (Math.random() - 0.5) * 14;
+      const jy = (Math.random() - 0.5) * 10;
+      const dx = TARGET.x + jx - ANCHOR.x;
+      const dy = TARGET.y + jy - ANCHOR.y;
       const len = Math.hypot(dx, dy) || 1;
       launch(ke, dx / len, dy / len);
     },
@@ -251,7 +246,7 @@ export default function Bench() {
     const scene = sceneRef.current;
     if (scene.phase !== 'idle') return;
     const pos = toCanvas(e);
-    if (Math.hypot(pos.x - ANCHOR.x, pos.y - ANCHOR.y) > 120) return;
+    if (Math.hypot(pos.x - ANCHOR.x, pos.y - ANCHOR.y) > 130) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     scene.phase = 'aiming';
     scene.pullX = pos.x;
@@ -280,16 +275,39 @@ export default function Bench() {
     scene.phase = 'idle';
     const ke = Math.min(MAX_KE, pull / PULL_PER_MEV);
     if (ke < 0.05) return;
-    // Fire opposite the pull, like a slingshot.
     let dx = ANCHOR.x - pos.x;
     let dy = ANCHOR.y - pos.y;
     const len = Math.hypot(dx, dy) || 1;
-    dx /= len;
-    dy /= len;
-    launch(ke, dx, dy);
+    launch(ke, dx / len, dy / len);
   };
 
-  // --- animation loop --------------------------------------------------------
+  // --- effects helpers --------------------------------------------------------
+  function burst(s: Scene, x: number, y: number, count: number, palette: string[], speed: number, life = 0.9, size = 2.6) {
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const sp = speed * (0.35 + Math.random() * 0.9);
+      s.sparks.push({
+        x,
+        y,
+        vx: Math.cos(ang) * sp,
+        vy: Math.sin(ang) * sp,
+        life: life * (0.6 + Math.random() * 0.7),
+        max: life,
+        size: size * (0.5 + Math.random()),
+        color: palette[Math.floor(Math.random() * palette.length)],
+      });
+    }
+  }
+
+  function ring(s: Scene, x: number, y: number, color: string, vr: number, width: number, life = 0.7) {
+    s.rings.push({ x, y, r: 6, vr, life, max: life, color, width });
+  }
+
+  function floatText(s: Scene, x: number, y: number, text: string, color: string, size = 26) {
+    s.texts.push({ x, y, text, color, life: 1.5, max: 1.5, size });
+  }
+
+  // --- the loop ----------------------------------------------------------------
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -301,166 +319,437 @@ export default function Bench() {
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      const scene = sceneRef.current;
+      const s = sceneRef.current;
+      s.time += dt;
 
-      // advance
-      if (scene.phase === 'flying' && scene.flying) {
-        const f = scene.flying;
-        f.x += f.vx * dt;
-        f.y += f.vy * dt;
-        const tR = discR(NUCLIDES[scene.targetId].A);
-        const pR = discR(NUCLIDES[f.id].A);
-        const d = Math.hypot(f.x - PEDESTAL.x, f.y - (PEDESTAL.y - tR));
-        if (d < tR + pR * 0.5) {
-          handleHit(f.ke);
-        } else if (f.x < -60 || f.x > W + 60 || f.y < -60 || f.y > H + 60) {
-          scene.flying = null;
-          scene.phase = 'idle';
-          setMissNote('Missed the pedestal — no score.');
-          scene.missNoteT = 1.6;
+      // ---------- update ----------
+      if (s.missT > 0) s.missT -= dt;
+      s.shake = Math.max(0, s.shake - 22 * dt);
+      if (s.flash) {
+        s.flash.a -= 3.2 * dt;
+        if (s.flash.a <= 0) s.flash = null;
+      }
+
+      if (s.phase === 'flying' && s.proj) {
+        const tArt = artForNuclide(s.targetId);
+        const pArt = artForNuclide(s.proj.id);
+        const tx = TARGET.x;
+        const ty = TARGET.y;
+        const mark = (x: number, y: number) => {
+          const lastPt = s.trail[s.trail.length - 1];
+          if (!lastPt || Math.hypot(x - lastPt.x, y - lastPt.y) > 11) {
+            s.trail.push({ x, y });
+            if (s.trail.length > 70) s.trail.shift();
+          }
+        };
+
+        let contact = false;
+        let turned = false;
+        if (s.params) {
+          const res = advance(s.proj, s.params, tx, ty, dt, mark);
+          contact = res.contact;
+          turned = res.turned;
+        } else {
+          // neutron: straight flight
+          s.proj.x += s.proj.vx * dt;
+          s.proj.y += s.proj.vy * dt;
+          mark(s.proj.x, s.proj.y);
+          contact = Math.hypot(s.proj.x - tx, s.proj.y - ty) <= tArt.R + 7;
         }
-      } else if (scene.phase === 'resolving') {
-        scene.resolveT += dt;
-        scene.reactantsFade = Math.max(0, 1 - scene.resolveT * 1.6);
-        if (scene.resolveT > 2.2) {
-          scene.phase = 'idle';
-          scene.products = [];
-          scene.reactantsFade = 1;
+
+        if (contact && !s.scatterDone) {
+          const res = resolveShot(s.targetId, s.projId, s.launchKe);
+          applyResult(res);
+          const cx = s.proj.x;
+          const cy = s.proj.y;
+
+          if (res.kind === 'fission') {
+            s.phase = 'resolving';
+            s.resolveT = 0;
+            s.proj = null;
+            s.flash = { x: tx, y: ty, a: 1, color: '#ffe9c4' };
+            s.shake = 11;
+            burst(s, tx, ty, 30, WARM, 330, 1.1, 3.2);
+            burst(s, tx, ty, 18, COLD, 240, 0.9, 2.2);
+            ring(s, tx, ty, 'rgba(255, 210, 125, 0.9)', 340, 4, 0.8);
+            ring(s, tx, ty, 'rgba(224, 104, 64, 0.7)', 220, 3, 1);
+            ring(s, tx, ty, 'rgba(255, 243, 214, 0.5)', 460, 2, 1.1);
+            const prods: ProductObj[] = [];
+            for (const spec of res.products) {
+              for (let i = 0; i < spec.count; i++) {
+                if (spec.schematic === 'light' || spec.schematic === 'heavy') {
+                  const ang = spec.schematic === 'light' ? -0.35 : Math.PI + 0.35;
+                  const sp = spec.schematic === 'light' ? 190 : 140;
+                  prods.push({
+                    x: tx,
+                    y: ty,
+                    vx: Math.cos(ang) * sp,
+                    vy: Math.sin(ang) * sp,
+                    art: artForFragment(spec.schematic),
+                  });
+                } else if (spec.id === 'n') {
+                  const ang = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
+                  prods.push({
+                    x: tx,
+                    y: ty,
+                    vx: Math.cos(ang) * 260,
+                    vy: Math.sin(ang) * 260,
+                    art: null,
+                  });
+                }
+              }
+            }
+            s.products = prods;
+            floatText(s, tx, ty - 60, '+200 MeV', '#ffcf8a', 30);
+          } else if (res.kind === 'reaction') {
+            s.phase = 'resolving';
+            s.resolveT = 0;
+            s.proj = null;
+            s.flash = { x: tx, y: ty, a: 0.85, color: '#ffe9c4' };
+            s.shake = 7;
+            burst(s, tx, ty, 22, WARM, 260, 0.9, 2.8);
+            burst(s, tx, ty, 8, COLD, 180, 0.7, 2);
+            ring(s, tx, ty, 'rgba(255, 210, 125, 0.85)', 260, 3.5, 0.7);
+            ring(s, tx, ty, 'rgba(255, 243, 214, 0.45)', 380, 2, 0.9);
+            const prods: ProductObj[] = [];
+            let slot = 0;
+            for (const spec of res.products) {
+              for (let i = 0; i < spec.count; i++) {
+                const ang = -0.6 + slot * 1.05;
+                if (spec.id && spec.id !== 'n') {
+                  prods.push({
+                    x: tx,
+                    y: ty,
+                    vx: Math.cos(ang) * 150,
+                    vy: Math.sin(ang) * 130,
+                    art: artForNuclide(spec.id),
+                  });
+                } else {
+                  prods.push({
+                    x: tx,
+                    y: ty,
+                    vx: Math.cos(ang + 0.5) * 240,
+                    vy: Math.sin(ang + 0.5) * 240,
+                    art: null,
+                  });
+                }
+                slot++;
+              }
+            }
+            s.products = prods;
+            if (res.q !== null) {
+              floatText(s, tx, ty - 56, `+${res.q.toFixed(1)} MeV`, '#ffcf8a', 28);
+            }
+          } else if (res.kind === 'be8') {
+            s.phase = 'resolving';
+            s.resolveT = 0;
+            s.proj = null;
+            s.flash = { x: tx, y: ty, a: 0.6, color: '#bcd6ff' };
+            s.shake = 4;
+            burst(s, tx, ty, 16, COLD, 200, 0.9, 2.4);
+            ring(s, tx, ty, 'rgba(157, 184, 255, 0.8)', 200, 3, 0.8);
+            const heArt = artForNuclide('He4');
+            s.products = [
+              { x: tx, y: ty, vx: -170, vy: -70, art: heArt },
+              { x: tx, y: ty, vx: 170, vy: 70, art: heArt },
+            ];
+            floatText(s, tx, ty - 56, '−0.09 MeV', '#9db8ff', 24);
+          } else if (res.kind === 'capture') {
+            // neutron swallowed: soft pulse, no deflection
+            ring(s, tx, ty, 'rgba(111, 211, 255, 0.8)', 130, 2.5, 0.7);
+            burst(s, tx, ty, 8, COLD, 120, 0.6, 2);
+            s.proj = null;
+            s.phase = 'idle';
+            floatText(s, tx, ty - 50, 'captured', '#9db8ff', 18);
+          } else {
+            // scatter-family: deflect the projectile off the target
+            burst(s, cx, cy, 12, GRAY, 170, 0.6, 2);
+            ring(s, cx, cy, 'rgba(207, 210, 218, 0.6)', 120, 2, 0.5);
+            const dx = cx - tx;
+            const dy = cy - ty;
+            const d = Math.hypot(dx, dy) || 1;
+            const nx = dx / d;
+            const ny = dy / d;
+            const dot = s.proj.vx * nx + s.proj.vy * ny;
+            const jit = (Math.random() - 0.5) * 0.5;
+            const cos = Math.cos(jit);
+            const sin = Math.sin(jit);
+            let rx = s.proj.vx - 2 * dot * nx;
+            let ry = s.proj.vy - 2 * dot * ny;
+            const rx2 = rx * cos - ry * sin;
+            const ry2 = rx * sin + ry * cos;
+            s.proj.vx = rx2 * 0.85;
+            s.proj.vy = ry2 * 0.85;
+            // push it clear of contact so it does not re-trigger
+            s.proj.x = tx + nx * (tArt.R + pArt.R + 3);
+            s.proj.y = ty + ny * (tArt.R + pArt.R + 3);
+            s.scatterDone = true;
+            if (res.kind === 'past-iron' || res.kind === 'costs-more') {
+              floatText(s, tx, ty - 54, 'no yield', '#9aa0ad', 18);
+            }
+          }
+        } else if (turned && !s.scatterDone) {
+          s.scatterDone = true;
+          const keBar = 0.15 * barrierFor(s.targetId, s.projId);
+          if (s.launchKe < keBar) {
+            // turned back by the barrier before ever touching: Rutherford
+            const res = resolveShot(s.targetId, s.projId, s.launchKe);
+            applyResult(res);
+            if (s.proj) {
+              floatText(s, s.proj.x, s.proj.y - 26, 'turned by the barrier', '#9db8ff', 16);
+            }
+          } else {
+            // fast fly-by: curved away, never touched — no score
+            s.missT = 1.6;
+            s.missText = 'Curved away by the Coulomb force — no contact, no score.';
+          }
+        } else if (s.proj && (s.proj.x < -60 || s.proj.x > W + 60 || s.proj.y < -60 || s.proj.y > H + 60)) {
+          s.proj = null;
+          s.phase = 'idle';
+          if (!s.scatterDone) {
+            s.missT = 1.6;
+            s.missText = 'Missed the target — no score.';
+          }
+        }
+      } else if (s.phase === 'resolving') {
+        s.resolveT += dt;
+        // reactant fades out, then the trap reloads the target
+        if (s.resolveT < 0.7) {
+          s.targetFade = 1 - s.resolveT / 0.7;
+        } else if (s.resolveT < 1.7) {
+          s.targetFade = Math.min(1, (s.resolveT - 1.2) / 0.5);
+        } else {
+          s.targetFade = 1;
+        }
+        for (const p of s.products) {
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vx *= 1 - 0.5 * dt;
+          p.vy *= 1 - 0.5 * dt;
+        }
+        if (s.resolveT > 2.4) {
+          s.phase = 'idle';
+          s.products = [];
+          s.targetFade = 1;
         }
       }
-      if (scene.missNoteT > 0) scene.missNoteT -= dt;
 
-      // ---- draw ----
-      ctx.clearRect(0, 0, W, H);
-      // notebook rules
-      ctx.strokeStyle = '#d9d2c5';
-      ctx.lineWidth = 1;
-      for (let y = 36; y < H; y += 44) {
+      // sparks / rings / texts
+      for (const sp of s.sparks) {
+        sp.x += sp.vx * dt;
+        sp.y += sp.vy * dt;
+        sp.vx *= 1 - 1.6 * dt;
+        sp.vy *= 1 - 1.6 * dt;
+        sp.life -= dt;
+      }
+      s.sparks = s.sparks.filter((sp) => sp.life > 0);
+      for (const r of s.rings) {
+        r.r += r.vr * dt;
+        r.life -= dt;
+      }
+      s.rings = s.rings.filter((r) => r.life > 0);
+      for (const t of s.texts) {
+        t.y -= 24 * dt;
+        t.life -= dt;
+      }
+      s.texts = s.texts.filter((t) => t.life > 0);
+
+      // ---------- draw ----------
+      ctx.save();
+      if (s.shake > 0) {
+        ctx.translate((Math.random() - 0.5) * s.shake, (Math.random() - 0.5) * s.shake);
+      }
+
+      // background
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#0d1230');
+      bg.addColorStop(1, '#1a2150');
+      ctx.fillStyle = bg;
+      ctx.fillRect(-20, -20, W + 40, H + 40);
+
+      // nebula wisps
+      const neb1 = ctx.createRadialGradient(W * 0.3, H * 0.2, 20, W * 0.3, H * 0.2, 320);
+      neb1.addColorStop(0, 'rgba(90, 70, 180, 0.16)');
+      neb1.addColorStop(1, 'rgba(90, 70, 180, 0)');
+      ctx.fillStyle = neb1;
+      ctx.fillRect(0, 0, W, H);
+      const neb2 = ctx.createRadialGradient(W * 0.75, H * 0.8, 20, W * 0.75, H * 0.8, 300);
+      neb2.addColorStop(0, 'rgba(40, 130, 150, 0.12)');
+      neb2.addColorStop(1, 'rgba(40, 130, 150, 0)');
+      ctx.fillStyle = neb2;
+      ctx.fillRect(0, 0, W, H);
+
+      // stars
+      for (const st of s.stars) {
+        const tw = 0.45 + 0.55 * Math.abs(Math.sin(s.time * st.sp + st.tw));
+        ctx.globalAlpha = tw;
+        ctx.fillStyle = '#dfe6ff';
         ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(W, y);
-        ctx.stroke();
+        ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
+        ctx.fill();
       }
+      ctx.globalAlpha = 1;
 
-      // pedestal
-      ctx.fillStyle = '#e7e0d2';
-      ctx.strokeStyle = '#1c1915';
-      ctx.lineWidth = 2;
+      // target trap pad
+      ctx.save();
+      ctx.strokeStyle = 'rgba(196, 85, 42, 0.75)';
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
-      ctx.rect(PEDESTAL.x - 62, PEDESTAL.y, 124, H - PEDESTAL.y - 12);
-      ctx.fill();
+      ctx.ellipse(TARGET.x, TARGET.y + 58, 66, 14, 0, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.strokeStyle = 'rgba(196, 85, 42, 0.28)';
       ctx.beginPath();
-      ctx.moveTo(PEDESTAL.x - 48, PEDESTAL.y);
-      ctx.lineTo(PEDESTAL.x - 48, H - 12);
+      ctx.ellipse(TARGET.x, TARGET.y + 58, 88, 20, 0, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.restore();
 
-      // target disc
-      const tN = NUCLIDES[scene.targetId];
-      const tR = discR(tN.A);
-      drawDisc(ctx, PEDESTAL.x, PEDESTAL.y - tR, tR, tN.symbol, {
-        alpha: scene.phase === 'resolving' ? scene.reactantsFade : 1,
+      // target atom (fades while reacting)
+      const tArt = artForNuclide(s.targetId);
+      const wob = s.phase === 'idle' ? Math.sin(s.time * 1.4) * 1.6 : 0;
+      const hot = s.phase === 'resolving' && s.resolveT < 0.5 ? 1 - s.resolveT * 2 : 0;
+      drawAtom(ctx, tArt, TARGET.x + wob, TARGET.y + Math.cos(s.time * 1.1) * 1.4, s.time, {
+        alpha: s.targetFade,
+        hot: Math.max(0, hot),
       });
-      ctx.fillStyle = '#6b6155';
-      ctx.font = '13px "Source Sans 3", sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('target', PEDESTAL.x, H - 20);
-
-      // launch anchor + slingshot prongs
-      const pN = NUCLIDES[scene.projectileId];
-      const pR = discR(pN.A);
-      const proj =
-        scene.phase === 'aiming'
-          ? { x: scene.pullX, y: scene.pullY }
-          : { x: ANCHOR.x, y: ANCHOR.y };
-      ctx.strokeStyle = '#8a7f6f';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y - 34);
-      ctx.lineTo(proj.x, proj.y);
-      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y + 34);
-      ctx.lineTo(proj.x, proj.y);
-      ctx.stroke();
-      // launch post
-      ctx.strokeStyle = '#1c1915';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y - 40);
-      ctx.lineTo(ANCHOR.x - 26, ANCHOR.y + 40);
-      ctx.stroke();
-      ctx.fillStyle = '#6b6155';
-      ctx.font = '13px "Source Sans 3", sans-serif';
-      ctx.fillText('projectile', ANCHOR.x, ANCHOR.y + 62);
-
-      if (scene.phase !== 'resolving') {
-        drawDisc(ctx, proj.x, proj.y, pR, pN.symbol, { hollow: pN.Z === 0 });
-      }
-
-      // aim line while dragging
-      if (scene.phase === 'aiming') {
-        ctx.setLineDash([6, 6]);
-        ctx.strokeStyle = '#c4552a';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(ANCHOR.x, ANCHOR.y);
-        const dx = ANCHOR.x - scene.pullX;
-        const dy = ANCHOR.y - scene.pullY;
-        const len = Math.hypot(dx, dy) || 1;
-        ctx.lineTo(ANCHOR.x + (dx / len) * 240, ANCHOR.y + (dy / len) * 240);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      // flying projectile
-      if (scene.flying) {
-        const f = scene.flying;
-        drawDisc(ctx, f.x, f.y, pR, NUCLIDES[f.id].symbol, {
-          hollow: NUCLIDES[f.id].Z === 0,
-        });
-      }
 
       // products
-      if (scene.phase === 'resolving') {
-        const appear = Math.min(1, scene.resolveT * 1.4);
-        for (const p of scene.products) {
-          drawDisc(ctx, p.x, p.y, p.r, p.label, {
-            hollow: p.hollow,
-            alpha: appear,
-          });
-        }
-        // yield caption on canvas
-        const res = scene.result;
-        if (res && res.q !== null) {
-          ctx.globalAlpha = appear;
-          ctx.fillStyle = res.q >= 0 ? '#1c1915' : '#2456a8';
-          ctx.font = '700 30px "Source Sans 3", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText(
-            `${res.q >= 0 ? '+' : ''}${res.q.toFixed(1)} MeV`,
-            PEDESTAL.x,
-            PEDESTAL.y - 90
-          );
-          ctx.globalAlpha = 1;
+      const appear = s.phase === 'resolving' ? Math.min(1, s.resolveT * 2.2) : 1;
+      for (const p of s.products) {
+        if (p.art) {
+          drawAtom(ctx, p.art, p.x, p.y, s.time, { alpha: appear, showLabel: true });
+        } else {
+          drawLooseNucleon(ctx, p.x, p.y, s.time, { alpha: appear });
         }
       }
 
-      if (scene.missNoteT > 0) {
-        ctx.fillStyle = '#1c1915';
+      // trail
+      if (s.trail.length > 1) {
+        const charged = NUCLIDES[s.projId].Z > 0 && NUCLIDES[s.targetId].Z > 0;
+        for (let i = 0; i < s.trail.length; i++) {
+          const a = (i / s.trail.length) * 0.5;
+          ctx.globalAlpha = a;
+          ctx.fillStyle = charged ? '#ffb36b' : '#6fd3ff';
+          ctx.beginPath();
+          ctx.arc(s.trail[i].x, s.trail[i].y, 1.2 + 1.8 * (i / s.trail.length), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // projectile
+      if (s.proj) {
+        const pArt = artForNuclide(s.proj.id);
+        drawAtom(ctx, pArt, s.proj.x, s.proj.y, s.time, { showLabel: false });
+      }
+
+      // launcher (slingshot posts + band)
+      const pulling = s.phase === 'aiming';
+      const projPos = pulling ? { x: s.pullX, y: s.pullY } : { x: ANCHOR.x, y: ANCHOR.y };
+      ctx.strokeStyle = '#7c88b8';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y - 44);
+      ctx.lineTo(ANCHOR.x - 26, ANCHOR.y + 44);
+      ctx.stroke();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = pulling ? '#c4552a' : '#5a6690';
+      ctx.beginPath();
+      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y - 38);
+      ctx.lineTo(projPos.x, projPos.y);
+      ctx.moveTo(ANCHOR.x - 26, ANCHOR.y + 38);
+      ctx.lineTo(projPos.x, projPos.y);
+      ctx.stroke();
+      if (s.phase === 'idle' || pulling) {
+        const pArt = artForNuclide(s.projId);
+        drawAtom(ctx, pArt, projPos.x, projPos.y, s.time, { showLabel: false });
+        ctx.fillStyle = 'rgba(201, 210, 242, 0.75)';
+        ctx.font = '600 13px "Source Sans 3", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('projectile', ANCHOR.x - 20, ANCHOR.y + 74);
+      }
+
+      // aim preview: curved dotted path under Coulomb force
+      if (pulling) {
+        const ke = Math.min(MAX_KE, Math.hypot(s.pullX - ANCHOR.x, s.pullY - ANCHOR.y) / PULL_PER_MEV);
+        let dx = ANCHOR.x - s.pullX;
+        let dy = ANCHOR.y - s.pullY;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+        const sp = speedFor(ke);
+        const params = simParamsFor(s.targetId, s.projId);
+        const pts = previewPath(ANCHOR.x, ANCHOR.y, dx * sp, dy * sp, params, TARGET.x, TARGET.y, { w: W, h: H });
+        ctx.fillStyle = 'rgba(255, 179, 107, 0.85)';
+        for (let i = 0; i < pts.length; i++) {
+          ctx.globalAlpha = 0.65 * (1 - i / pts.length) + 0.1;
+          ctx.beginPath();
+          ctx.arc(pts[i].x, pts[i].y, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // sparks
+      for (const sp of s.sparks) {
+        ctx.globalAlpha = Math.max(0, sp.life / sp.max);
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.arc(sp.x, sp.y, sp.size * (sp.life / sp.max) + 0.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // shockwave rings
+      for (const r of s.rings) {
+        ctx.globalAlpha = Math.max(0, r.life / r.max);
+        ctx.strokeStyle = r.color;
+        ctx.lineWidth = r.width;
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // floating text
+      for (const t of s.texts) {
+        ctx.globalAlpha = Math.min(1, (t.life / t.max) * 2);
+        ctx.fillStyle = t.color;
+        ctx.font = `700 ${t.size}px "Source Sans 3", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText(t.text, t.x, t.y);
+      }
+      ctx.globalAlpha = 1;
+
+      // flash overlay
+      if (s.flash) {
+        const fg = ctx.createRadialGradient(s.flash.x, s.flash.y, 8, s.flash.x, s.flash.y, 340);
+        fg.addColorStop(0, s.flash.color);
+        fg.addColorStop(1, 'rgba(255, 233, 196, 0)');
+        ctx.globalAlpha = Math.max(0, s.flash.a) * 0.55;
+        ctx.fillStyle = fg;
+        ctx.fillRect(0, 0, W, H);
+        ctx.globalAlpha = 1;
+      }
+
+      // miss note
+      if (s.missT > 0) {
+        ctx.fillStyle = 'rgba(201, 210, 242, 0.95)';
         ctx.font = '600 18px "Source Sans 3", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Missed the pedestal — no score.', W / 2, 46);
+        ctx.fillText(s.missText, W / 2, 44);
       }
 
+      ctx.restore();
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, [handleHit]);
+  }, [applyResult]);
 
   // keep scene ids in sync with selection
   useEffect(() => {
     sceneRef.current.targetId = target;
-    sceneRef.current.projectileId = projectile;
+    sceneRef.current.projId = projectile;
   }, [target, projectile]);
 
   // --- presets ----------------------------------------------------------------
@@ -475,11 +764,10 @@ export default function Bench() {
     selectTarget(p.target);
     selectProjectile(p.projectile);
     setFireKe(p.ke);
-    // let the selection land, then fire straight at the pedestal
     selRef.current.target = p.target;
     selRef.current.projectile = p.projectile;
     sceneRef.current.targetId = p.target;
-    sceneRef.current.projectileId = p.projectile;
+    sceneRef.current.projId = p.projectile;
     fireAtKe(p.ke);
   };
 
@@ -513,17 +801,20 @@ export default function Bench() {
     <section className="bench">
       <div className="bench-grid">
         <div className="bench-main">
-          <canvas
-            ref={canvasRef}
-            width={W}
-            height={H}
-            className="bench-canvas"
-            onPointerDown={onPointerDown}
-            onPointerMove={onPointerMove}
-            onPointerUp={onPointerUp}
-            onPointerCancel={onPointerUp}
-            aria-label="Slingshot bench. Drag the projectile back and release to fire, or use the presets and the fire button."
-          />
+          <div className="chamber-frame">
+            <span className="chamber-label">observation chamber · schematic, not to scale</span>
+            <canvas
+              ref={canvasRef}
+              width={W}
+              height={H}
+              className="bench-canvas bench-canvas-dark"
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+              aria-label="Slingshot observation chamber. Drag the projectile back and release to fire, or use the presets and the fire button. Charged shots curve under Coulomb repulsion."
+            />
+          </div>
 
           <div className="meter-block">
             <div className="meter-head">
@@ -585,7 +876,8 @@ export default function Bench() {
             <h3 className="panel-title">last shot</h3>
             {!result && (
               <p className="muted">
-                Pick a target, pick a projectile, pull back and release — or fire a preset.
+                Pick a target, pick a projectile, pull back and release — or fire a preset. Watch
+                the shot bend: that bend is the Coulomb barrier.
               </p>
             )}
             {result && (
