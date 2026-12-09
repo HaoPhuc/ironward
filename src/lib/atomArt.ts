@@ -175,25 +175,40 @@ function drawNucleon(
     ctx.fill();
     return;
   }
-  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.12, x, y, r);
+  // soft sphere: bright key light top-left, deep terminator, dark limb
+  const g = ctx.createRadialGradient(x - r * 0.38, y - r * 0.42, r * 0.08, x - r * 0.1, y - r * 0.1, r * 1.15);
   if (proton) {
-    g.addColorStop(0, COLORS.protonHot);
-    g.addColorStop(0.45, COLORS.proton);
-    g.addColorStop(1, COLORS.protonRim);
+    g.addColorStop(0, '#ffd9ec');
+    g.addColorStop(0.22, '#ff9ec8');
+    g.addColorStop(0.52, COLORS.proton);
+    g.addColorStop(0.8, '#c9216f');
+    g.addColorStop(1, '#7a0f43');
   } else {
-    g.addColorStop(0, COLORS.neutronCool);
-    g.addColorStop(0.45, COLORS.neutron);
-    g.addColorStop(1, COLORS.neutronRim);
+    g.addColorStop(0, '#eef4ff');
+    g.addColorStop(0.25, '#c2d5f5');
+    g.addColorStop(0.55, COLORS.neutron);
+    g.addColorStop(0.82, '#4f629c');
+    g.addColorStop(1, '#28345c');
   }
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.arc(x, y, r, 0, Math.PI * 2);
   ctx.fill();
-  // specular dot: makes each nucleon read as a solid marble
+  // rim light wrapping the shaded side (the studio-light look)
+  ctx.strokeStyle = proton ? 'rgba(255, 170, 212, 0.3)' : 'rgba(190, 214, 255, 0.26)';
+  ctx.lineWidth = Math.max(0.7, r * 0.16);
+  ctx.beginPath();
+  ctx.arc(x, y, r - ctx.lineWidth * 0.5, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+  // specular: one small hot dot inside a fainter halo, reads as polished
   if (r >= 3) {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.beginPath();
-    ctx.arc(x - r * 0.32, y - r * 0.38, r * 0.2, 0, Math.PI * 2);
+    ctx.arc(x - r * 0.3, y - r * 0.36, r * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.beginPath();
+    ctx.arc(x - r * 0.33, y - r * 0.4, r * 0.16, 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -204,6 +219,8 @@ export interface DrawAtomOpts {
   showLabel?: boolean;
   /** hue shift for the ball edge on special moments */
   hot?: number; // 0..1 white-hot mix on the rim
+  /** 0..1 extra energy: brighter border glow + more violent shake */
+  energy?: number;
 }
 
 export function drawAtom(
@@ -219,8 +236,32 @@ export function drawAtom(
   const R = art.R * scale;
   if (alpha <= 0.01 || R < 1) return;
 
+  // energy level: a slow breath by default, raised by opts
+  const breath = 0.45 + 0.18 * Math.sin(tSec * 2.1);
+  const energy = Math.max(breath, opts.energy ?? 0, opts.hot ?? 0);
+
+  // the whole nucleus trembles in place
+  const wobbleAmp = (0.5 + energy) * scale;
+  const wx = Math.sin(tSec * 13.7) * wobbleAmp;
+  const wy = Math.cos(tSec * 11.3) * wobbleAmp;
+  x += wx;
+  y += wy;
+
   ctx.save();
   ctx.globalAlpha = alpha;
+
+  // energy aura: a soft colored ring hugging the border
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const glow = ctx.createRadialGradient(x, y, R * 0.86, x, y, R * (1.3 + 0.25 * energy));
+  glow.addColorStop(0, `rgba(255, 90, 158, ${0.1 + 0.3 * energy})`);
+  glow.addColorStop(0.35, `rgba(157, 107, 255, ${0.06 + 0.16 * energy})`);
+  glow.addColorStop(1, 'rgba(157, 107, 255, 0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(x, y, R * (1.3 + 0.25 * energy), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 
   // dark sphere base
   const bg = ctx.createRadialGradient(x - R * 0.3, y - R * 0.35, R * 0.1, x, y, R);
@@ -231,14 +272,16 @@ export function drawAtom(
   ctx.arc(x, y, R, 0, Math.PI * 2);
   ctx.fill();
 
-  // rim
+  // rim: violet line plus an energy halo that brightens with energy
   ctx.lineWidth = 1.6;
-  if (opts.hot && opts.hot > 0.02) {
-    ctx.strokeStyle = `rgba(255, ${Math.round(120 + 135 * opts.hot)}, ${Math.round(180 + 70 * opts.hot)}, ${0.35 + 0.6 * opts.hot})`;
-  } else {
-    ctx.strokeStyle = COLORS.ballEdge;
-  }
+  ctx.shadowColor = `rgba(255, 60, 150, ${0.35 + 0.55 * energy})`;
+  ctx.shadowBlur = 4 + 14 * energy * scale;
+  ctx.strokeStyle = opts.hot && opts.hot > 0.02
+    ? `rgba(255, ${Math.round(120 + 135 * opts.hot)}, ${Math.round(180 + 70 * opts.hot)}, ${0.35 + 0.6 * opts.hot})`
+    : `rgba(${178 + Math.round(60 * energy)}, ${156 - Math.round(40 * energy)}, 255, ${0.4 + 0.35 * energy})`;
   ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
 
   // orbits behind
   for (const shell of art.shells) {
@@ -249,9 +292,30 @@ export function drawAtom(
     ctx.stroke();
   }
 
+  // per-nucleon thermal vibration: each ball hums around its lattice spot
+  const jitterAmp = (art.rn * 0.16 + 0.3) * (0.55 + 0.85 * energy) * scale;
+  const jx = (i: number) => Math.sin(tSec * (8.3 + (i % 5) * 1.7) + i * 2.4) * jitterAmp;
+  const jy = (i: number) => Math.cos(tSec * (7.1 + (i % 4) * 1.9) + i * 1.7) * jitterAmp;
+
+  // contact shadow pass: dark halos under every ball deepen the crevices
+  // between nucleons, so the cluster reads as packed solid spheres
+  const rn = art.rn * scale;
+  ctx.fillStyle = 'rgba(4, 1, 12, 0.42)';
+  ctx.beginPath();
+  for (let i = 0; i < art.nucleons.length; i++) {
+    const nuc = art.nucleons[i];
+    const nx = x + (nuc.dx + jx(i)) * scale;
+    const ny = y + (nuc.dy + jy(i)) * scale;
+    const nr = rn * 1.24;
+    ctx.moveTo(nx + nr, ny);
+    ctx.arc(nx, ny, nr, 0, Math.PI * 2);
+  }
+  ctx.fill();
+
   // nucleons
-  for (const nuc of art.nucleons) {
-    drawNucleon(ctx, x + nuc.dx * scale, y + nuc.dy * scale, art.rn * scale, nuc.proton);
+  for (let i = 0; i < art.nucleons.length; i++) {
+    const nuc = art.nucleons[i];
+    drawNucleon(ctx, x + (nuc.dx + jx(i)) * scale, y + (nuc.dy + jy(i)) * scale, rn, nuc.proton);
   }
 
   // electrons in front

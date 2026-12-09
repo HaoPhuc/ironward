@@ -732,7 +732,8 @@ export default function Bench() {
       // projectile
       if (s.proj) {
         const pArt = artForNuclide(s.proj.id);
-        drawAtom(ctx, pArt, s.proj.x, s.proj.y, s.time, { showLabel: false });
+        // in flight the marble carries kinetic energy: brighter aura, harder shake
+        drawAtom(ctx, pArt, s.proj.x, s.proj.y, s.time, { showLabel: false, energy: 0.85 });
       }
 
       // launch pad: no slingshot — drag the marble itself, release to fire
