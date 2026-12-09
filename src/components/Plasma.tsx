@@ -107,7 +107,6 @@ export default function Plasma() {
 
   return (
     <section className="plasma">
-      <p className="skew-label">not a tokamak design code — a shape-of-the-lesson sketch</p>
       <div className="plasma-grid">
         <div className="plasma-controls">
           <fieldset className="control">

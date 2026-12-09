@@ -74,8 +74,6 @@ export default function Pile() {
 
   return (
     <section className="pile">
-      <p className="skew-label">schematic classroom pile — not a reactor design tool</p>
-
       <div className="pile-grid-wrap">
         <div>
           <div className="pile-grid" role="grid" aria-label="6 by 6 pile grid">

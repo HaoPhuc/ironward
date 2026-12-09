@@ -1,11 +1,13 @@
 import type { Metadata } from 'next';
-import { Fraunces, Source_Sans_3 } from 'next/font/google';
+import { Space_Grotesk, Source_Sans_3 } from 'next/font/google';
 import './globals.css';
 
-const fraunces = Fraunces({
+// Display face for the plasma field: geometric, wide, quietly technical.
+// Source Sans 3 stays the reading face, including inside the drawn canvas.
+const spaceGrotesk = Space_Grotesk({
   subsets: ['latin'],
-  weight: ['600', '700'],
-  variable: '--font-wordmark',
+  weight: ['300', '400', '500', '600', '700'],
+  variable: '--font-display',
   display: 'swap',
 });
 
@@ -27,7 +29,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className={`${fraunces.variable} ${sourceSans.variable}`}>{children}</body>
+      <body className={`${spaceGrotesk.variable} ${sourceSans.variable}`}>{children}</body>
     </html>
   );
 }

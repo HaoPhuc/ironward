@@ -7,16 +7,19 @@ import { NUCLIDES } from '../data/nuclei.ts';
 import type { NuclideId } from '../data/nuclei.ts';
 
 export const COLORS = {
-  proton: '#e2572f',
-  protonRim: '#7c230b',
-  neutron: '#8ba0c9',
-  neutronRim: '#3c4a73',
-  electron: '#6fd3ff',
-  orbit: 'rgba(140, 190, 255, 0.2)',
-  ballEdge: 'rgba(150, 180, 255, 0.5)',
-  ballTop: '#273059',
-  ballBottom: '#0d1128',
-  label: '#c9d2f2',
+  // protons run hot (plasma magenta), neutrons run cold (cyan-slate)
+  proton: '#ff3d8f',
+  protonRim: '#8a0f42',
+  protonHot: '#ffb0cf',
+  neutron: '#8aa2d6',
+  neutronRim: '#33406b',
+  neutronCool: '#c8d8f2',
+  electron: '#5ce8ff',
+  orbit: 'rgba(140, 190, 255, 0.22)',
+  ballEdge: 'rgba(178, 156, 255, 0.55)',
+  ballTop: '#261046',
+  ballBottom: '#08031a',
+  label: '#cfc4ee',
 };
 
 export function discR(A: number): number {
@@ -174,11 +177,11 @@ function drawNucleon(
   }
   const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.12, x, y, r);
   if (proton) {
-    g.addColorStop(0, '#f7a075');
+    g.addColorStop(0, COLORS.protonHot);
     g.addColorStop(0.45, COLORS.proton);
     g.addColorStop(1, COLORS.protonRim);
   } else {
-    g.addColorStop(0, '#c4d2ea');
+    g.addColorStop(0, COLORS.neutronCool);
     g.addColorStop(0.45, COLORS.neutron);
     g.addColorStop(1, COLORS.neutronRim);
   }
@@ -231,7 +234,7 @@ export function drawAtom(
   // rim
   ctx.lineWidth = 1.6;
   if (opts.hot && opts.hot > 0.02) {
-    ctx.strokeStyle = `rgba(255, ${Math.round(230 - 120 * opts.hot)}, ${Math.round(200 - 160 * opts.hot)}, ${0.35 + 0.6 * opts.hot})`;
+    ctx.strokeStyle = `rgba(255, ${Math.round(120 + 135 * opts.hot)}, ${Math.round(180 + 70 * opts.hot)}, ${0.35 + 0.6 * opts.hot})`;
   } else {
     ctx.strokeStyle = COLORS.ballEdge;
   }
@@ -293,7 +296,7 @@ export function drawLooseNucleon(
   ctx.save();
   ctx.globalAlpha = alpha;
   if (opts.trailPulse && opts.trailPulse > 0) {
-    ctx.strokeStyle = `rgba(111, 211, 255, ${0.4 * opts.trailPulse})`;
+    ctx.strokeStyle = `rgba(92, 232, 255, ${0.4 * opts.trailPulse})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(x, y, r + 4 + 3 * (1 - opts.trailPulse), 0, Math.PI * 2);

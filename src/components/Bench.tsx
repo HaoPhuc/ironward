@@ -36,9 +36,9 @@ const TARGET = { x: 280, y: 150 };
 const PULL_PER_MEV = 15;
 const MAX_KE = 20;
 
-const WARM = ['#ffd27d', '#ffb36b', '#e06840', '#fff3d6'];
-const COLD = ['#6fd3ff', '#9db8ff', '#d6e6ff'];
-const GRAY = ['#cfd2da', '#9aa0ad', '#e8e8ee'];
+const WARM = ['#ff8fc0', '#ff2e8f', '#ff1e4f', '#ffe1f0'];
+const COLD = ['#5ce8ff', '#8ff4ff', '#d8faff'];
+const GRAY = ['#b9c0dc', '#7d84a8', '#e6e9f5'];
 
 interface Spark {
   x: number;
@@ -273,7 +273,7 @@ export default function Bench() {
       vr: 90,
       life: 0.4,
       max: 0.4,
-      color: 'rgba(111, 211, 255, 0.7)',
+      color: 'rgba(92, 232, 255, 0.7)',
       width: 2,
     });
     setTotals((t) => ({ ...t, shots: t.shots + 1 }));
@@ -447,33 +447,33 @@ export default function Bench() {
             s.phase = 'resolving';
             s.resolveT = 0;
             s.proj = null;
-            s.flash = { x: STAGE.x, y: STAGE.y, a: 1, color: '#ffe9c4' };
+            s.flash = { x: STAGE.x, y: STAGE.y, a: 1, color: '#ffd8ec' };
             s.shake = 12;
             burst(s, tx, ty, 18, WARM, 300, 0.9, 3);
             burst(s, STAGE.x, STAGE.y, 34, WARM, 360, 1.2, 3.4);
             burst(s, STAGE.x, STAGE.y, 16, COLD, 260, 1, 2.4);
-            ring(s, tx, ty, 'rgba(255, 210, 125, 0.9)', 300, 3.5, 0.7);
-            ring(s, STAGE.x, STAGE.y, 'rgba(255, 210, 125, 0.95)', 380, 4.5, 0.9);
-            ring(s, STAGE.x, STAGE.y, 'rgba(255, 243, 214, 0.5)', 520, 2.5, 1.2);
+            ring(s, tx, ty, 'rgba(255, 46, 143, 0.9)', 300, 3.5, 0.7);
+            ring(s, STAGE.x, STAGE.y, 'rgba(255, 90, 158, 0.95)', 380, 4.5, 0.9);
+            ring(s, STAGE.x, STAGE.y, 'rgba(255, 190, 225, 0.5)', 520, 2.5, 1.2);
             // fragments take centre stage; neutrons shoot out across the screen
             s.products = [
               { x: STAGE.x - 120, y: STAGE.y, vx: -14, vy: 0, art: artForFragment('light') },
               { x: STAGE.x + 120, y: STAGE.y, vx: 14, vy: 0, art: artForFragment('heavy') },
             ];
             spawnStreaks(s, STAGE.x, STAGE.y, (res.fissionNeutrons ?? 2) * 2 + 2, COLD);
-            floatText(s, STAGE.x, STAGE.y - 140, 'fission!', '#ffcf8a', 22);
-            floatText(s, STAGE.x, STAGE.y + 160, '+200 MeV', '#ffcf8a', 36);
+            floatText(s, STAGE.x, STAGE.y - 140, 'fission!', '#ff9ec8', 22);
+            floatText(s, STAGE.x, STAGE.y + 160, '+200 MeV', '#ff9ec8', 36);
           } else if (res.kind === 'reaction') {
             s.phase = 'resolving';
             s.resolveT = 0;
             s.proj = null;
-            s.flash = { x: STAGE.x, y: STAGE.y, a: 0.95, color: '#ffe9c4' };
+            s.flash = { x: STAGE.x, y: STAGE.y, a: 0.95, color: '#ffd8ec' };
             s.shake = 8;
             burst(s, tx, ty, 16, WARM, 280, 0.8, 2.8);
             burst(s, STAGE.x, STAGE.y, 26, WARM, 320, 1, 3);
             burst(s, STAGE.x, STAGE.y, 10, COLD, 220, 0.8, 2.2);
-            ring(s, STAGE.x, STAGE.y, 'rgba(255, 210, 125, 0.9)', 320, 4, 0.8);
-            ring(s, STAGE.x, STAGE.y, 'rgba(255, 243, 214, 0.5)', 460, 2, 1);
+            ring(s, STAGE.x, STAGE.y, 'rgba(255, 46, 143, 0.9)', 320, 4, 0.8);
+            ring(s, STAGE.x, STAGE.y, 'rgba(255, 190, 225, 0.5)', 460, 2, 1);
             // the new element takes centre stage; neutrons shoot out
             const stageItems: ProductObj[] = [];
             let neutrons = 0;
@@ -504,37 +504,37 @@ export default function Bench() {
                 p.id ? NUCLIDES[p.id].symbol : p.schematic === 'light' ? 'light frag.' : 'heavy frag.'
               )
               .join(' + ');
-            floatText(s, STAGE.x, STAGE.y - 140, name, '#c9d2f2', 22);
+            floatText(s, STAGE.x, STAGE.y - 140, name, '#cfe3ff', 22);
             if (res.q !== null) {
-              floatText(s, STAGE.x, STAGE.y + 160, `+${res.q.toFixed(1)} MeV`, '#ffcf8a', 36);
+              floatText(s, STAGE.x, STAGE.y + 160, `+${res.q.toFixed(1)} MeV`, '#ff9ec8', 36);
             }
           } else if (res.kind === 'be8') {
             s.phase = 'resolving';
             s.resolveT = 0;
             s.proj = null;
-            s.flash = { x: STAGE.x, y: STAGE.y, a: 0.7, color: '#bcd6ff' };
+            s.flash = { x: STAGE.x, y: STAGE.y, a: 0.7, color: '#b7d9ff' };
             s.shake = 5;
             burst(s, STAGE.x, STAGE.y, 18, COLD, 240, 1, 2.6);
-            ring(s, STAGE.x, STAGE.y, 'rgba(157, 184, 255, 0.85)', 260, 3.5, 0.9);
+            ring(s, STAGE.x, STAGE.y, 'rgba(143, 200, 255, 0.85)', 260, 3.5, 0.9);
             const heArt = artForNuclide('He4');
             s.products = [
               { x: STAGE.x - 90, y: STAGE.y, vx: -20, vy: 0, art: heArt },
               { x: STAGE.x + 90, y: STAGE.y, vx: 20, vy: 0, art: heArt },
             ];
             spawnStreaks(s, STAGE.x, STAGE.y, 6, COLD);
-            floatText(s, STAGE.x, STAGE.y - 140, 'Be-8 falls apart', '#9db8ff', 20);
-            floatText(s, STAGE.x, STAGE.y + 160, '−0.09 MeV', '#9db8ff', 30);
+            floatText(s, STAGE.x, STAGE.y - 140, 'Be-8 falls apart', '#9fd8ff', 20);
+            floatText(s, STAGE.x, STAGE.y + 160, '−0.09 MeV', '#9fd8ff', 30);
           } else if (res.kind === 'capture') {
             // neutron swallowed: soft pulse, no deflection
             ring(s, tx, ty, 'rgba(111, 211, 255, 0.8)', 130, 2.5, 0.7);
             burst(s, tx, ty, 8, COLD, 120, 0.6, 2);
             s.proj = null;
             s.phase = 'idle';
-            floatText(s, tx, ty - 50, 'captured', '#9db8ff', 18);
+            floatText(s, tx, ty - 50, 'captured', '#9fd8ff', 18);
           } else {
             // scatter-family: deflect the projectile off the target
             burst(s, cx, cy, 12, GRAY, 170, 0.6, 2);
-            ring(s, cx, cy, 'rgba(207, 210, 218, 0.6)', 120, 2, 0.5);
+            ring(s, cx, cy, 'rgba(185, 192, 220, 0.55)', 120, 2, 0.5);
             const dx = cx - tx;
             const dy = cy - ty;
             const d = Math.hypot(dx, dy) || 1;
@@ -555,7 +555,7 @@ export default function Bench() {
             s.proj.y = ty + ny * (tArt.R + pArt.R + 3);
             s.scatterDone = true;
             if (res.kind === 'past-iron' || res.kind === 'costs-more') {
-              floatText(s, tx, ty - 54, 'no yield', '#9aa0ad', 18);
+              floatText(s, tx, ty - 54, 'no yield', '#9aa2c4', 18);
             }
           }
         } else if (turned && !s.scatterDone) {
@@ -566,7 +566,7 @@ export default function Bench() {
             const res = resolveShot(s.targetId, s.projId, s.launchKe);
             applyResult(res);
             if (s.proj) {
-              floatText(s, s.proj.x, s.proj.y - 26, 'turned by the barrier', '#9db8ff', 16);
+              floatText(s, s.proj.x, s.proj.y - 26, 'turned by the barrier', '#9fd8ff', 16);
             }
           } else {
             // fast fly-by: curved away, never touched — no score
@@ -638,20 +638,20 @@ export default function Bench() {
 
       // background
       const bg = ctx.createLinearGradient(0, 0, 0, H);
-      bg.addColorStop(0, '#0d1230');
-      bg.addColorStop(1, '#1a2150');
+      bg.addColorStop(0, '#0b0320');
+      bg.addColorStop(1, '#170739');
       ctx.fillStyle = bg;
       ctx.fillRect(-20, -20, W + 40, H + 40);
 
       // nebula wisps
       const neb1 = ctx.createRadialGradient(W * 0.3, H * 0.2, 20, W * 0.3, H * 0.2, 320);
-      neb1.addColorStop(0, 'rgba(90, 70, 180, 0.16)');
-      neb1.addColorStop(1, 'rgba(90, 70, 180, 0)');
+      neb1.addColorStop(0, 'rgba(255, 46, 143, 0.15)');
+      neb1.addColorStop(1, 'rgba(255, 46, 143, 0)');
       ctx.fillStyle = neb1;
       ctx.fillRect(0, 0, W, H);
       const neb2 = ctx.createRadialGradient(W * 0.75, H * 0.8, 20, W * 0.75, H * 0.8, 300);
-      neb2.addColorStop(0, 'rgba(40, 130, 150, 0.12)');
-      neb2.addColorStop(1, 'rgba(40, 130, 150, 0)');
+      neb2.addColorStop(0, 'rgba(0, 205, 225, 0.13)');
+      neb2.addColorStop(1, 'rgba(0, 205, 225, 0)');
       ctx.fillStyle = neb2;
       ctx.fillRect(0, 0, W, H);
 
@@ -659,7 +659,7 @@ export default function Bench() {
       for (const st of s.stars) {
         const tw = 0.45 + 0.55 * Math.abs(Math.sin(s.time * st.sp + st.tw));
         ctx.globalAlpha = tw;
-        ctx.fillStyle = '#dfe6ff';
+        ctx.fillStyle = '#e8ddff';
         ctx.beginPath();
         ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
         ctx.fill();
@@ -668,12 +668,12 @@ export default function Bench() {
 
       // target trap pad
       ctx.save();
-      ctx.strokeStyle = 'rgba(196, 85, 42, 0.75)';
+      ctx.strokeStyle = 'rgba(51, 230, 240, 0.8)';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.ellipse(TARGET.x, TARGET.y + 72, 86, 18, 0, 0, Math.PI * 2);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(196, 85, 42, 0.28)';
+      ctx.strokeStyle = 'rgba(51, 230, 240, 0.3)';
       ctx.beginPath();
       ctx.ellipse(TARGET.x, TARGET.y + 72, 112, 25, 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -691,7 +691,7 @@ export default function Bench() {
       // beam from the impact point down to the stage
       if (s.phase === 'resolving' && s.resolveT < 0.35) {
         const ba2 = 1 - s.resolveT / 0.35;
-        ctx.strokeStyle = `rgba(255, 210, 125, ${0.8 * ba2})`;
+        ctx.strokeStyle = `rgba(255, 46, 143, ${0.8 * ba2})`;
         ctx.lineWidth = 3 + 5 * ba2;
         ctx.beginPath();
         ctx.moveTo(TARGET.x, TARGET.y);
@@ -721,7 +721,7 @@ export default function Bench() {
         for (let i = 0; i < s.trail.length; i++) {
           const a = (i / s.trail.length) * 0.5;
           ctx.globalAlpha = a;
-          ctx.fillStyle = charged ? '#ffb36b' : '#6fd3ff';
+          ctx.fillStyle = charged ? '#ff5a9e' : '#5ce8ff';
           ctx.beginPath();
           ctx.arc(s.trail[i].x, s.trail[i].y, 1.2 + 1.8 * (i / s.trail.length), 0, Math.PI * 2);
           ctx.fill();
@@ -741,7 +741,7 @@ export default function Bench() {
         const pos = pulling ? { x: s.pullX, y: s.pullY } : { x: ANCHOR.x, y: ANCHOR.y };
         if (!pulling) {
           ctx.setLineDash([7, 7]);
-          ctx.strokeStyle = 'rgba(140, 170, 255, 0.35)';
+          ctx.strokeStyle = 'rgba(157, 107, 255, 0.4)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(ANCHOR.x, ANCHOR.y, 52, 0, Math.PI * 2);
@@ -751,7 +751,7 @@ export default function Bench() {
         const pArt = artForNuclide(s.projId);
         drawAtom(ctx, pArt, pos.x, pos.y, s.time, { showLabel: false });
         if (!pulling) {
-          ctx.fillStyle = s.needsPrediction ? 'rgba(255, 207, 138, 0.9)' : 'rgba(201, 210, 242, 0.65)';
+          ctx.fillStyle = s.needsPrediction ? 'rgba(255, 207, 138, 0.9)' : 'rgba(216, 204, 244, 0.62)';
           ctx.font = '600 13px "Source Sans 3", sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText(
@@ -775,7 +775,7 @@ export default function Bench() {
         const sp = speedFor(ke);
         const params = simParamsFor(s.targetId, s.projId);
         const pts = previewPath(ANCHOR.x, ANCHOR.y, dx * sp, dy * sp, params, TARGET.x, TARGET.y, { w: W, h: H });
-        ctx.fillStyle = 'rgba(255, 179, 107, 0.85)';
+        ctx.fillStyle = 'rgba(255, 90, 158, 0.85)';
         for (let i = 0; i < pts.length; i++) {
           ctx.globalAlpha = 0.65 * (1 - i / pts.length) + 0.1;
           ctx.beginPath();
@@ -834,7 +834,7 @@ export default function Bench() {
       if (s.flash) {
         const fg = ctx.createRadialGradient(s.flash.x, s.flash.y, 8, s.flash.x, s.flash.y, 340);
         fg.addColorStop(0, s.flash.color);
-        fg.addColorStop(1, 'rgba(255, 233, 196, 0)');
+        fg.addColorStop(1, 'rgba(255, 46, 143, 0)');
         ctx.globalAlpha = Math.max(0, s.flash.a) * 0.55;
         ctx.fillStyle = fg;
         ctx.fillRect(0, 0, W, H);
@@ -843,7 +843,7 @@ export default function Bench() {
 
       // miss note
       if (s.missT > 0) {
-        ctx.fillStyle = 'rgba(201, 210, 242, 0.95)';
+        ctx.fillStyle = 'rgba(216, 204, 244, 0.95)';
         ctx.font = '600 18px "Source Sans 3", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(s.missText, W / 2, 44);
