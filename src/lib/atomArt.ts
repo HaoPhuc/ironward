@@ -23,7 +23,7 @@ export const COLORS = {
 };
 
 export function discR(A: number): number {
-  return Math.min(44, 13 + 4.2 * Math.cbrt(A));
+  return Math.min(50, 17 + 4.8 * Math.cbrt(A));
 }
 
 function mulberry32(seed: number) {
@@ -83,9 +83,23 @@ export function getAtomArt(
   const R = radiusOverride ?? discR(A);
   const rnd = mulberry32(hashStr(key));
   const nucleons: NucleonDot[] = [];
+  const rn = A <= 1
+    ? R * 0.85
+    : Math.min(R * (A <= 4 ? 0.46 : 0.34), Math.max(1.9, (R * 0.8) / (0.5 + 0.62 * Math.sqrt(A - 1))));
 
   if (A <= 1) {
     nucleons.push({ dx: 0, dy: 0, proton: Z > 0 });
+  } else if (A <= 4) {
+    // Few enough to place by hand: a pair, a triangle, or a triangle with
+    // the fourth ball sitting on top.
+    const ring = Math.min(A, 3);
+    const reach = A === 2 ? 0.44 : 0.5;
+    const tilt = A === 2 ? 0.5 : -Math.PI / 2;
+    for (let i = 0; i < ring; i++) {
+      const ang = tilt + (i / ring) * Math.PI * 2;
+      nucleons.push({ dx: Math.cos(ang) * R * reach, dy: Math.sin(ang) * R * reach, proton: i < Z });
+    }
+    if (A === 4) nucleons.push({ dx: 0, dy: 0, proton: false });
   } else {
     // Sunflower packing with golden angle + jitter, then a seeded shuffle
     // decides which dots are protons (exactly Z of them). Tight packing so
@@ -94,13 +108,15 @@ export function getAtomArt(
     const golden = 2.39996323;
     for (let i = 0; i < A; i++) {
       const t = A === 1 ? 0 : i / (A - 1);
-      const rad = R * 0.8 * Math.sqrt(t);
+      const rad = (R * 0.99 - rn) * Math.sqrt(t);
       const ang = i * golden + (rnd() - 0.5) * 0.22;
       pts.push({
         dx: rad * Math.cos(ang) + (rnd() - 0.5) * R * 0.05,
         dy: rad * Math.sin(ang) + (rnd() - 0.5) * R * 0.05,
       });
     }
+    // Rim first, centre last: the middle of the ball sits in front.
+    pts.reverse();
     const order = pts.map((_, i) => i);
     for (let i = order.length - 1; i > 0; i--) {
       const j = Math.floor(rnd() * (i + 1));
@@ -109,10 +125,6 @@ export function getAtomArt(
     const protonSet = new Set(order.slice(0, Z));
     pts.forEach((p, i) => nucleons.push({ ...p, proton: protonSet.has(i) }));
   }
-
-  const rn = A <= 1
-    ? R * 0.85
-    : Math.min(R * 0.5, Math.max(1.9, (R * 0.8) / (0.5 + 0.62 * Math.sqrt(A - 1))));
 
   // Electrons: at most 14 shown, on up to 3 shells.
   const shown = Math.min(Z, 14);
@@ -151,17 +163,49 @@ export function artForNuclide(id: NuclideId): AtomArt {
   return getAtomArt(id, n.A, n.Z, n.symbol);
 }
 
-/** Schematic fission fragments (not real nuclide IDs). */
+/** Schematic fission fragments (not real nuclide IDs). A/Z only set the drawing. */
 export const FRAG_LIGHT = 'frag-light';
 export const FRAG_HEAVY = 'frag-heavy';
 
 export function artForFragment(kind: 'light' | 'heavy'): AtomArt {
   return kind === 'light'
-    ? getAtomArt(FRAG_LIGHT, 9, 3, 'light frag.', 19)
-    : getAtomArt(FRAG_HEAVY, 15, 5, 'heavy frag.', 25);
+    ? getAtomArt(FRAG_LIGHT, 94, 38, 'light fragment')
+    : getAtomArt(FRAG_HEAVY, 140, 54, 'heavy fragment');
+}
+
+// A heavy nucleus is 238 shaded balls per frame, so each kind of ball is painted
+// once per size and stamped from then on.
+const sprites = new Map<string, HTMLCanvasElement>();
+const SPRITE_PAD = 1.12;
+
+function nucleonSprite(proton: boolean, devicePx: number): HTMLCanvasElement {
+  const size = devicePx > 48 ? 160 : devicePx > 20 ? 64 : 28;
+  const key = `${proton ? 'p' : 'n'}${size}`;
+  let c = sprites.get(key);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const sctx = c.getContext('2d');
+    if (sctx) paintNucleon(sctx, size / 2, size / 2, size / 2 / SPRITE_PAD, proton);
+    sprites.set(key, c);
+  }
+  return c;
 }
 
 function drawNucleon(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  proton: boolean
+) {
+  const dpr = ctx.getTransform().a || 1;
+  const half = r * SPRITE_PAD;
+  ctx.drawImage(nucleonSprite(proton, half * 2 * dpr), x - half, y - half, half * 2, half * 2);
+}
+
+function paintNucleon(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -263,25 +307,28 @@ export function drawAtom(
   ctx.fill();
   ctx.restore();
 
-  // dark sphere base
-  const bg = ctx.createRadialGradient(x - R * 0.3, y - R * 0.35, R * 0.1, x, y, R);
-  bg.addColorStop(0, COLORS.ballTop);
-  bg.addColorStop(1, COLORS.ballBottom);
-  ctx.fillStyle = bg;
-  ctx.beginPath();
-  ctx.arc(x, y, R, 0, Math.PI * 2);
-  ctx.fill();
+  // a lone nucleon is just its ball; anything bigger sits in a dark sphere
+  if (art.nucleons.length > 1) {
+    // dark sphere base
+    const bg = ctx.createRadialGradient(x - R * 0.3, y - R * 0.35, R * 0.1, x, y, R);
+    bg.addColorStop(0, COLORS.ballTop);
+    bg.addColorStop(1, COLORS.ballBottom);
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.arc(x, y, R, 0, Math.PI * 2);
+    ctx.fill();
 
-  // rim: violet line plus an energy halo that brightens with energy
-  ctx.lineWidth = 1.6;
-  ctx.shadowColor = `rgba(255, 60, 150, ${0.35 + 0.55 * energy})`;
-  ctx.shadowBlur = 4 + 14 * energy * scale;
-  ctx.strokeStyle = opts.hot && opts.hot > 0.02
-    ? `rgba(255, ${Math.round(120 + 135 * opts.hot)}, ${Math.round(180 + 70 * opts.hot)}, ${0.35 + 0.6 * opts.hot})`
-    : `rgba(${178 + Math.round(60 * energy)}, ${156 - Math.round(40 * energy)}, 255, ${0.4 + 0.35 * energy})`;
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-  ctx.shadowColor = 'transparent';
+    // rim: violet line plus an energy halo that brightens with energy
+    ctx.lineWidth = 1.6;
+    ctx.shadowColor = `rgba(255, 60, 150, ${0.35 + 0.55 * energy})`;
+    ctx.shadowBlur = 4 + 14 * energy * scale;
+    ctx.strokeStyle = opts.hot && opts.hot > 0.02
+      ? `rgba(255, ${Math.round(120 + 135 * opts.hot)}, ${Math.round(180 + 70 * opts.hot)}, ${0.35 + 0.6 * opts.hot})`
+      : `rgba(${178 + Math.round(60 * energy)}, ${156 - Math.round(40 * energy)}, 255, ${0.4 + 0.35 * energy})`;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.shadowColor = 'transparent';
+  }
 
   // orbits behind
   for (const shell of art.shells) {
@@ -318,6 +365,19 @@ export function drawAtom(
     drawNucleon(ctx, x + (nuc.dx + jx(i)) * scale, y + (nuc.dy + jy(i)) * scale, rn, nuc.proton);
   }
 
+  // one light for the whole ball: lit top-left, falling into shadow bottom-right
+  if (art.nucleons.length > 8) {
+    const shade = ctx.createRadialGradient(x - R * 0.34, y - R * 0.4, R * 0.1, x - R * 0.12, y - R * 0.14, R * 1.12);
+    shade.addColorStop(0, 'rgba(255, 240, 255, 0.2)');
+    shade.addColorStop(0.38, 'rgba(255, 240, 255, 0)');
+    shade.addColorStop(0.62, 'rgba(8, 2, 28, 0.14)');
+    shade.addColorStop(1, 'rgba(8, 2, 28, 0.78)');
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.arc(x, y, R, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   // electrons in front
   for (const shell of art.shells) {
     for (let i = 0; i < shell.count; i++) {
@@ -337,10 +397,10 @@ export function drawAtom(
 
   if (opts.showLabel !== false && R >= 9) {
     ctx.fillStyle = COLORS.label;
-    ctx.font = '600 12px "Source Sans 3", sans-serif';
+    ctx.font = '600 15px "Source Sans 3", sans-serif';
     ctx.textAlign = 'center';
-    ctx.globalAlpha = alpha * 0.85;
-    ctx.fillText(art.symbol, x, y + R + 15);
+    ctx.globalAlpha = alpha * 0.95;
+    ctx.fillText(art.symbol, x, y + Math.max(R, (art.shells.at(-1)?.radius ?? 0) * 0.62 * scale) + 20);
   }
 
   ctx.restore();

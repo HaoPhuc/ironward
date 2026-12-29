@@ -28,6 +28,8 @@ import type { Judgement, Prediction, PredictTally } from '../lib/predict.ts';
 
 const W = 560;
 const H = 760;
+/** Contours of the Coulomb repulsion, as multiples of the contact distance. */
+const FIELD_LEVELS = [1.3, 1.7, 2.3, 3.2, 4.6];
 // projectile rests mid-screen so there is room to drag back in any direction
 const ANCHOR = { x: 280, y: 500 };
 // centre stage for the full-screen "new element" reveal
@@ -393,6 +395,11 @@ export default function Bench() {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    // draw at the screen's own resolution so the balls stay sharp
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
     let raf = 0;
     let last = performance.now();
 
@@ -405,6 +412,10 @@ export default function Bench() {
       // ---------- update ----------
       if (s.missT > 0) s.missT -= dt;
       s.shake = Math.max(0, s.shake - 22 * dt);
+      if (calm.matches) {
+        s.shake = 0;
+        s.flash = null;
+      }
       if (s.flash) {
         s.flash.a -= 3.2 * dt;
         if (s.flash.a <= 0) s.flash = null;
@@ -461,8 +472,8 @@ export default function Bench() {
               { x: STAGE.x + 120, y: STAGE.y, vx: 14, vy: 0, art: artForFragment('heavy') },
             ];
             spawnStreaks(s, STAGE.x, STAGE.y, (res.fissionNeutrons ?? 2) * 2 + 2, COLD);
-            floatText(s, STAGE.x, STAGE.y - 140, 'fission!', '#ff9ec8', 22);
-            floatText(s, STAGE.x, STAGE.y + 160, '+200 MeV', '#ff9ec8', 36);
+            floatText(s, STAGE.x, STAGE.y + 128, 'fission!', '#ff9ec8', 22);
+            floatText(s, STAGE.x, STAGE.y + 172, '+200 MeV', '#ff9ec8', 36);
           } else if (res.kind === 'reaction') {
             s.phase = 'resolving';
             s.resolveT = 0;
@@ -504,9 +515,9 @@ export default function Bench() {
                 p.id ? NUCLIDES[p.id].symbol : p.schematic === 'light' ? 'light frag.' : 'heavy frag.'
               )
               .join(' + ');
-            floatText(s, STAGE.x, STAGE.y - 140, name, '#cfe3ff', 22);
+            floatText(s, STAGE.x, STAGE.y + 128, name, '#cfe3ff', 22);
             if (res.q !== null) {
-              floatText(s, STAGE.x, STAGE.y + 160, `+${res.q.toFixed(1)} MeV`, '#ff9ec8', 36);
+              floatText(s, STAGE.x, STAGE.y + 172, `+${res.q.toFixed(1)} MeV`, '#ff9ec8', 36);
             }
           } else if (res.kind === 'be8') {
             s.phase = 'resolving';
@@ -522,8 +533,8 @@ export default function Bench() {
               { x: STAGE.x + 90, y: STAGE.y, vx: 20, vy: 0, art: heArt },
             ];
             spawnStreaks(s, STAGE.x, STAGE.y, 6, COLD);
-            floatText(s, STAGE.x, STAGE.y - 140, 'Be-8 falls apart', '#9fd8ff', 20);
-            floatText(s, STAGE.x, STAGE.y + 160, '−0.09 MeV', '#9fd8ff', 30);
+            floatText(s, STAGE.x, STAGE.y + 128, 'Be-8 falls apart', '#9fd8ff', 20);
+            floatText(s, STAGE.x, STAGE.y + 172, '−0.09 MeV', '#9fd8ff', 30);
           } else if (res.kind === 'capture') {
             // neutron swallowed: soft pulse, no deflection
             ring(s, tx, ty, 'rgba(111, 211, 255, 0.8)', 130, 2.5, 0.7);
@@ -631,6 +642,7 @@ export default function Bench() {
       s.texts = s.texts.filter((t) => t.life > 0);
 
       // ---------- draw ----------
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.save();
       if (s.shake > 0) {
         ctx.translate((Math.random() - 0.5) * s.shake, (Math.random() - 0.5) * s.shake);
@@ -666,18 +678,26 @@ export default function Bench() {
       }
       ctx.globalAlpha = 1;
 
-      // target trap pad
-      ctx.save();
-      ctx.strokeStyle = 'rgba(51, 230, 240, 0.8)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.ellipse(TARGET.x, TARGET.y + 72, 86, 18, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(51, 230, 240, 0.3)';
-      ctx.beginPath();
-      ctx.ellipse(TARGET.x, TARGET.y + 72, 112, 25, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
+      // the target's Coulomb repulsion: contours close up where it pushes
+      // hardest. A neutron feels none of it, so for a neutron shot they vanish.
+      const field = simParamsFor(s.targetId, s.projId);
+      if (field) {
+        const B = barrierFor(s.targetId, s.projId);
+        const push = Math.min(1, 0.35 + 0.28 * Math.log10(1 + 10 * B));
+        const haze = ctx.createRadialGradient(TARGET.x, TARGET.y, field.rc * 0.6, TARGET.x, TARGET.y, field.rc * 3.4);
+        haze.addColorStop(0, `rgba(51, 230, 240, ${0.24 * push})`);
+        haze.addColorStop(1, 'rgba(51, 230, 240, 0)');
+        ctx.fillStyle = haze;
+        ctx.fillRect(0, 0, W, H);
+        FIELD_LEVELS.forEach((level, k) => {
+          const breathe = calm.matches ? 0 : Math.sin(s.time * 1.6 - k * 0.8) * 2;
+          ctx.strokeStyle = `rgba(51, 230, 240, ${(0.62 * push) / (1 + k * 0.75)})`;
+          ctx.lineWidth = 2 - k * 0.25;
+          ctx.beginPath();
+          ctx.arc(TARGET.x, TARGET.y, field.rc * level + breathe, 0, Math.PI * 2);
+          ctx.stroke();
+        });
+      }
 
       // target atom (fades while reacting)
       const tArt = artForNuclide(s.targetId);
@@ -718,14 +738,22 @@ export default function Bench() {
       // trail
       if (s.trail.length > 1) {
         const charged = NUCLIDES[s.projId].Z > 0 && NUCLIDES[s.targetId].Z > 0;
-        for (let i = 0; i < s.trail.length; i++) {
-          const a = (i / s.trail.length) * 0.5;
-          ctx.globalAlpha = a;
-          ctx.fillStyle = charged ? '#ff5a9e' : '#5ce8ff';
-          ctx.beginPath();
-          ctx.arc(s.trail[i].x, s.trail[i].y, 1.2 + 1.8 * (i / s.trail.length), 0, Math.PI * 2);
-          ctx.fill();
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = charged ? '#ff5a9e' : '#5ce8ff';
+        for (let i = 1; i < s.trail.length; i++) {
+          const f = i / s.trail.length;
+          for (const [width, alpha] of [[9 * f, 0.16], [3 * f, 0.7]]) {
+            ctx.globalAlpha = alpha * f * (s.proj ? 1 : 0.35);
+            ctx.lineWidth = Math.max(0.5, width);
+            ctx.beginPath();
+            ctx.moveTo(s.trail[i - 1].x, s.trail[i - 1].y);
+            ctx.lineTo(s.trail[i].x, s.trail[i].y);
+            ctx.stroke();
+          }
         }
+        ctx.restore();
         ctx.globalAlpha = 1;
       }
 
@@ -745,7 +773,7 @@ export default function Bench() {
           ctx.strokeStyle = 'rgba(157, 107, 255, 0.4)';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.arc(ANCHOR.x, ANCHOR.y, 52, 0, Math.PI * 2);
+          ctx.arc(ANCHOR.x, ANCHOR.y, 62, 0, Math.PI * 2);
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -753,14 +781,14 @@ export default function Bench() {
         drawAtom(ctx, pArt, pos.x, pos.y, s.time, { showLabel: false });
         if (!pulling) {
           ctx.fillStyle = s.needsPrediction ? 'rgba(255, 207, 138, 0.9)' : 'rgba(216, 204, 244, 0.62)';
-          ctx.font = '600 13px "Source Sans 3", sans-serif';
+          ctx.font = '600 16px "Source Sans 3", sans-serif';
           ctx.textAlign = 'center';
           ctx.fillText(
             s.needsPrediction
-              ? 'make your prediction below, then fire'
+              ? 'make your prediction, then fire'
               : 'drag the marble back · release to fire',
             ANCHOR.x,
-            ANCHOR.y + 82
+            ANCHOR.y + 94
           );
         }
       }
@@ -884,6 +912,8 @@ export default function Bench() {
   };
 
   // --- meter -------------------------------------------------------------------
+  // while dragging, the pull; otherwise the energy the Fire button will use
+  const shownKe = aiming ? pullKe : fireKe;
   const bothCharged = NUCLIDES[target].Z > 0 && NUCLIDES[projectile].Z > 0;
   const barrier = bothCharged ? barrierFor(target, projectile) : 0;
   const meterPct = (v: number) => Math.max(0, Math.min(100, (v / MAX_KE) * 100));
@@ -923,7 +953,7 @@ export default function Bench() {
       <div className="bench-grid">
         <div className="bench-main">
           <div className="chamber-frame">
-            <span className="chamber-label">observation chamber · schematic, not to scale</span>
+            <span className="chamber-label">Schematic, not to scale</span>
             <canvas
               ref={canvasRef}
               width={W}
@@ -998,117 +1028,120 @@ export default function Bench() {
               )}
             </div>
           </div>
-
-          <div className="meter-block">
-            <div className="meter-head">
-              <span className="meter-title">shot energy</span>
-              <span className="meter-value">{pullKe.toFixed(1)} MeV</span>
-            </div>
-            <div className="meter" role="img" aria-label={`Shot kinetic energy ${pullKe.toFixed(1)} of 20 MeV`}>
-              <div className="meter-fill" style={{ width: `${meterPct(pullKe)}%` }} />
-              {bothCharged && barrier <= MAX_KE && (
-                <div
-                  className="meter-tick"
-                  style={{ left: `${meterPct(barrier)}%` }}
-                  title={`Coulomb barrier ≈ ${barrier.toFixed(1)} MeV`}
-                />
-              )}
-            </div>
-            <p className="meter-note">
-              {bothCharged
-                ? `Coulomb barrier for ${NUCLIDES[projectile].symbol} on ${NUCLIDES[target].symbol} ≈ ${barrier.toFixed(1)} MeV. Pull past it or the shot is turned back.`
-                : 'A neutron feels no Coulomb barrier — its energy only chooses the channel.'}
-            </p>
-            <p className="margin-note">Neutrons do not feel the Coulomb barrier. Ions do.</p>
-          </div>
-
-          <div
-            key={nudge}
-            className={`predict-block${nudge > 0 && mustPredict ? ' predict-nudge' : ''}`}
-            role="group"
-            aria-labelledby="predict-title"
-          >
-            <div className="predict-head">
-              <span id="predict-title" className="meter-title">
-                predict: {NUCLIDES[projectile].symbol} → {NUCLIDES[target].symbol}
-              </span>
-              <label className="predict-toggle">
-                <input
-                  type="checkbox"
-                  checked={predictOn}
-                  onChange={(e) => {
-                    setPredictOn(e.target.checked);
-                    if (!e.target.checked) choosePrediction(null);
-                  }}
-                />
-                predict before each shot
-              </label>
-            </div>
-            {predictOn && (
-              <>
-                <div className="chip-row">
-                  {(['out', 'in', 'none'] as Prediction[]).map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      className={`chip predict-chip predict-${p}${prediction === p ? ' chip-active' : ''}`}
-                      aria-pressed={prediction === p}
-                      onClick={() => choosePrediction(prediction === p ? null : p)}
-                    >
-                      {p === 'out' ? 'Energy out (Q > 0)' : p === 'in' ? 'Energy in (Q < 0)' : 'No reaction'}
-                    </button>
-                  ))}
-                </div>
-                <p className="predict-hint">
-                  {prediction
-                    ? `Locked in: ${PREDICTION_LABEL[prediction]}. Now fire.`
-                    : 'Before you fire: will this shot let energy out, need energy put in, or not react at all?'}
-                </p>
-              </>
-            )}
-          </div>
-
-          <div className="fire-row">
-            <label className="fire-label" htmlFor="fire-ke">
-              fire at
-            </label>
-            <input
-              id="fire-ke"
-              type="number"
-              min={0}
-              max={20}
-              step={0.5}
-              value={fireKe}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (!Number.isNaN(v)) setFireKe(Math.max(0, Math.min(20, v)));
-              }}
-            />
-            <span className="fire-unit">MeV</span>
-            <button
-              type="button"
-              className="btn"
-              onClick={() => fireAtKe(fireKe)}
-              disabled={mustPredict}
-              title={mustPredict ? 'Make a prediction first' : undefined}
-            >
-              Fire at this KE
-            </button>
-          </div>
-
-          <div className="preset-row">
-            <span className="row-label">{predictOn ? 'set up:' : 'try these:'}</span>
-            {presets.map((p) => (
-              <button key={p.label} type="button" className="btn btn-preset" onClick={() => applyPreset(p)}>
-                {p.label}
-              </button>
-            ))}
-          </div>
         </div>
 
         <aside className="bench-side">
+          <div className="panel shot-panel">
+            <div className="meter-block">
+              <div className="meter-head">
+                <span className="meter-title">Shot energy</span>
+                <span className="meter-value">{shownKe < 0.1 ? shownKe.toFixed(2) : shownKe.toFixed(1)} MeV</span>
+              </div>
+              <div className="meter" role="img" aria-label={`Shot kinetic energy ${shownKe.toFixed(2)} of 20 MeV`}>
+                <div className="meter-fill" style={{ width: `${meterPct(shownKe)}%` }} />
+                {bothCharged && barrier <= MAX_KE && (
+                  <div
+                    className="meter-tick"
+                    style={{ left: `${meterPct(barrier)}%` }}
+                    title={`Coulomb barrier ≈ ${barrier.toFixed(1)} MeV`}
+                  />
+                )}
+              </div>
+              <p className="meter-note">
+                {bothCharged
+                  ? `Coulomb barrier for ${NUCLIDES[projectile].symbol} on ${NUCLIDES[target].symbol} ≈ ${barrier.toFixed(1)} MeV. Pull past it or the shot is turned back.`
+                  : 'A neutron feels no Coulomb barrier — its energy only chooses the channel.'}
+              </p>
+              <p className="margin-note">The rings around the target show its Coulomb push. Ions feel it. Neutrons do not, so
+                for them the rings disappear.</p>
+            </div>
+
+            <div
+              key={nudge}
+              className={`predict-block${nudge > 0 && mustPredict ? ' predict-nudge' : ''}`}
+              role="group"
+              aria-labelledby="predict-title"
+            >
+              <div className="predict-head">
+                <span id="predict-title" className="meter-title">
+                  Predict {NUCLIDES[projectile].symbol} → {NUCLIDES[target].symbol}
+                </span>
+                <label className="predict-toggle">
+                  <input
+                    type="checkbox"
+                    checked={predictOn}
+                    onChange={(e) => {
+                      setPredictOn(e.target.checked);
+                      if (!e.target.checked) choosePrediction(null);
+                    }}
+                  />
+                  predict before each shot
+                </label>
+              </div>
+              {predictOn && (
+                <>
+                  <div className="chip-row">
+                    {(['out', 'in', 'none'] as Prediction[]).map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        className={`chip predict-chip predict-${p}${prediction === p ? ' chip-active' : ''}`}
+                        aria-pressed={prediction === p}
+                        onClick={() => choosePrediction(prediction === p ? null : p)}
+                      >
+                        {p === 'out' ? 'Energy out (Q > 0)' : p === 'in' ? 'Energy in (Q < 0)' : 'No reaction'}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="predict-hint">
+                    {prediction
+                      ? `Locked in: ${PREDICTION_LABEL[prediction]}. Now fire.`
+                      : 'Before you fire: will this shot let energy out, need energy put in, or not react at all?'}
+                  </p>
+                </>
+              )}
+            </div>
+
+            <div className="fire-row">
+              <label className="fire-label" htmlFor="fire-ke">
+                Fire at
+              </label>
+              <input
+                id="fire-ke"
+                type="number"
+                min={0}
+                max={20}
+                step={0.5}
+                value={fireKe}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (!Number.isNaN(v)) setFireKe(Math.max(0, Math.min(20, v)));
+                }}
+              />
+              <span className="fire-unit">MeV</span>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => fireAtKe(fireKe)}
+                disabled={mustPredict}
+                title={mustPredict ? 'Make a prediction first' : undefined}
+              >
+                Fire at this KE
+              </button>
+            </div>
+
+            <div className="preset-row">
+              <span className="row-label">{predictOn ? 'Set up' : 'Try these'}</span>
+              {presets.map((p) => (
+                <button key={p.label} type="button" className="btn btn-preset" onClick={() => applyPreset(p)}>
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="panel">
-            <h3 className="panel-title">last shot</h3>
+            <h3 className="panel-title">Last shot</h3>
             {!result && (
               <p className="muted">
                 Pick a target, pick a projectile, pull back and release — or fire a preset. Watch
@@ -1213,31 +1246,31 @@ export default function Bench() {
           </div>
 
           <div className="panel">
-            <h3 className="panel-title">running totals</h3>
+            <h3 className="panel-title">Running totals</h3>
             <dl className="totals">
               <div>
-                <dt>energy released</dt>
+                <dt>Energy released</dt>
                 <dd>{Math.round(totals.released)} MeV</dd>
               </div>
               <div>
-                <dt>energy absorbed</dt>
+                <dt>Energy absorbed</dt>
                 <dd>{totals.absorbed.toFixed(1)} MeV</dd>
               </div>
               <div>
-                <dt>shots</dt>
+                <dt>Shots</dt>
                 <dd>{totals.shots}</dd>
               </div>
               {tally.made > 0 && (
                 <>
                   <div>
-                    <dt>predictions right</dt>
+                    <dt>Predictions right</dt>
                     <dd>
                       {tally.right} / {tally.made}
                       {tally.partly > 0 && <span className="muted"> (+{tally.partly} half)</span>}
                     </dd>
                   </div>
                   <div>
-                    <dt>streak</dt>
+                    <dt>Streak</dt>
                     <dd>
                       {tally.streak}
                       <span className="muted"> (best {tally.best})</span>
@@ -1268,11 +1301,13 @@ export default function Bench() {
       </div>
 
       <div className="bench-chart">
+        <h3 className="panel-title">The binding-energy curve</h3>
         <BAChart />
-        <figcaption className="chart-caption">
+        <p className="chart-caption">
           Sketch of the binding-energy curve. Dots use the table. Ni-62 is the actual maximum;
-          Fe-56 is the iron peak students should aim at.
-        </figcaption>
+          Fe-56 is the iron peak students should aim at. The A axis is stretched at the light end so
+          the small nuclei can be told apart.
+        </p>
       </div>
     </section>
   );
