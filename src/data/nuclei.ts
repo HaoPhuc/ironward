@@ -62,3 +62,18 @@ export function ba(nuclide: Nuclide): number {
 export function isCharged(nuclide: Nuclide): boolean {
   return nuclide.Z > 0;
 }
+
+/** Rest energies of the free building blocks, and of one atomic mass unit. */
+const HYDROGEN_MEV = 938.783;
+const NEUTRON_MEV = 939.5654;
+const U_MEV = 931.4941;
+
+/** Atomic mass in u: the free parts, minus the binding energy that left. */
+export function massU(nuclide: Nuclide): number {
+  const parts = nuclide.Z * HYDROGEN_MEV + (nuclide.A - nuclide.Z) * NEUTRON_MEV;
+  return (parts - nuclide.BE_MeV) / U_MEV;
+}
+
+export function mevToU(MeV: number): number {
+  return MeV / U_MEV;
+}

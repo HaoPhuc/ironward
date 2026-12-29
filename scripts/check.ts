@@ -1,6 +1,7 @@
 // Throwaway acceptance + tuning harness (excluded from tsconfig).
-import { bindingBalance, resolveShot } from '../src/data/reactions.ts';
-import { NUCLIDES } from '../src/data/nuclei.ts';
+import { bindingBalance, massLedger, resolveShot } from '../src/data/reactions.ts';
+import { NUCLIDES, massU } from '../src/data/nuclei.ts';
+import { OFF_PLATE, outgoing, rangeMm, readPlate } from '../src/lib/cloudTracks.ts';
 import { judge, outcomeOf } from '../src/lib/predict.ts';
 import type { Prediction } from '../src/lib/predict.ts';
 import {
@@ -182,6 +183,75 @@ check(
   (Object.keys(NUCLIDES) as Array<keyof typeof NUCLIDES>).every((a) =>
     (['out', 'in', 'none'] as Prediction[]).every((pr) =>
       [0.01, 5, 20].every((ke) => judge(pr, resolveShot(a, 'D', ke)).why.length > 20)
+    )
+  )
+);
+
+// 13. Masses built from the BE table match the published atomic masses.
+for (const [id, u] of [
+  ['n', 1.008665], ['p', 1.007825], ['D', 2.014102], ['T', 3.016049], ['He3', 3.016029],
+  ['He4', 4.002602], ['B11', 11.009305], ['C12', 12], ['Fe56', 55.934936], ['Ni62', 61.928345],
+  ['U235', 235.04393], ['U238', 238.050788],
+] as const) {
+  const m = massU(NUCLIDES[id]);
+  check(`mass of ${id}`, Math.abs(m - u) / u < 1e-5, `${m.toFixed(6)} vs ${u}`);
+}
+
+// 14. Missing mass: products weigh exactly Q/c² less than the reactants.
+for (const [t, p] of [['T', 'D'], ['D', 'D'], ['He3', 'D'], ['B11', 'p']] as const) {
+  const r = resolveShot(t, p, 10);
+  const led = massLedger(r);
+  const after = r.products.reduce((s, x) => s + massU(NUCLIDES[x.id as 'D']) * x.count, 0);
+  check(`missing mass ${p}+${t}`, !!led && Math.abs(led.beforeU - after - led.lostU) < 1e-9);
+}
+const share = (t: string, p: string, ke: number) => (massLedger(resolveShot(t as never, p as never, ke))?.fraction ?? NaN) * 100;
+check('D+T loses 0.375% of its mass', Math.abs(share('T', 'D', 5) - 0.3754) < 0.001, `${share('T', 'D', 5)}`);
+check('fission loses 0.091% of its mass', Math.abs(share('U235', 'n', 0.02) - 0.091) < 0.001, `${share('U235', 'n', 0.02)}`);
+check('He4+He4 gains mass', share('He4', 'He4', 5) < 0);
+check('no ledger without a scored Q', massLedger(resolveShot('C12', 'n', 1)) === null && massLedger(cap) === null);
+
+// 15. Cloud chamber tracks.
+const DOWN = { x: 0.6, y: -0.8 };
+const BACK = { x: -0.6, y: 0.8 };
+let worstP = 0;
+let worstE = 0;
+for (const [t, p] of [['T', 'D'], ['D', 'D'], ['He3', 'D'], ['B11', 'p'], ['He4', 'He4']] as const) {
+  for (let i = 0; i < 40; i++) {
+    const r = resolveShot(t, p, 5);
+    const out = outgoing(r, DOWN, BACK, Math.random);
+    const pin = Math.sqrt(2 * NUCLIDES[p].A * 5);
+    const px = out.reduce((s, o) => s + o.A * (o.v ?? 0) * o.dir.x, 0);
+    const py = out.reduce((s, o) => s + o.A * (o.v ?? 0) * o.dir.y, 0);
+    const e = out.reduce((s, o) => s + 0.5 * o.A * (o.v ?? 0) ** 2, 0);
+    worstP = Math.max(worstP, Math.hypot(px - pin * DOWN.x, py - pin * DOWN.y));
+    worstE = Math.max(worstE, Math.abs(e - 5 - (r.kind === 'be8' ? 0 : (r.q ?? 0))));
+  }
+}
+check('tracks conserve momentum', worstP < 1e-9, `${worstP}`);
+check('tracks carry KE + Q', worstE < 1e-9, `${worstE}`);
+check(
+  'neutrons are never charged tracks, fission counts match',
+  Array.from({ length: 30 }, () => resolveShot('U235', 'n', 0.02)).every((r) => {
+    const out = outgoing(r, DOWN, BACK, Math.random);
+    return out.filter((o) => o.charged).length === 2 && out.filter((o) => !o.charged).length === r.fissionNeutrons;
+  })
+);
+check('capture leaves a blank plate', outgoing(cap, DOWN, BACK, Math.random).length === 0);
+check('ranges: 3.5 MeV He4 is cm, 14.7 MeV p is m', rangeMm(3.5, 4, 2) > 8 && rangeMm(3.5, 4, 2) < 35 && rangeMm(14.7, 1, 1) > 1500);
+const kicked = outgoing(resolveShot('p', 'n', 5), DOWN, BACK, Math.random)[0];
+check('a neutron head-on into hydrogen knocks out a visible proton', kicked.charged && kicked.length > 60 && Math.abs(0.5 * kicked.v! ** 2 - 5) < 1e-9);
+const slowBounce = outgoing(resolveShot('C12', 'n', 0.02), DOWN, BACK, Math.random);
+check('a slow neutron on carbon leaves nothing', slowBounce.every((o) => o.length === 0));
+check('unseen neutron runs off the plate', outgoing(resolveShot('T', 'D', 5), DOWN, BACK, Math.random)[1].length === OFF_PLATE);
+check(
+  'every shot can be read',
+  (Object.keys(NUCLIDES) as Array<keyof typeof NUCLIDES>).every((a) =>
+    (Object.keys(NUCLIDES) as Array<keyof typeof NUCLIDES>).every((b) =>
+      [0.01, 5, 20].every((ke) => {
+        const r = resolveShot(a, b, ke);
+        const line = readPlate(r, b, outgoing(r, DOWN, BACK, Math.random));
+        return line.length > 15 && !line.includes('undefined');
+      })
     )
   )
 );

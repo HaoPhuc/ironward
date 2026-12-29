@@ -1242,6 +1242,229 @@ body {
 }
 
 /* binding-energy chart, drawn in a panel */
+/* the panel that loses its own mass */
+.mass-panel {
+  position: relative;
+}
+
+.mass-edge,
+.mass-piece {
+  position: absolute;
+  top: 0;
+  right: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.mass-edge polyline {
+  fill: none;
+  stroke: var(--magenta);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.mass-piece {
+  z-index: 3;
+  opacity: 0;
+}
+
+.mass-piece polygon {
+  fill: var(--magenta);
+}
+
+.mass-line {
+  margin: 10px 0 8px;
+  max-width: 62ch;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* the cloud chamber plate: a photograph, so square corners and no glow */
+.plate {
+  display: grid;
+  grid-template-columns: minmax(0, 480px) minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 44px);
+  align-items: start;
+  margin-top: clamp(32px, 4.5vw, 56px);
+}
+
+.plate-photo {
+  margin: 0;
+  padding: 10px;
+  background: #e9e4f6;
+  border-radius: 2px;
+}
+
+.plate-photo canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.plate-title {
+  margin: 0 0 10px;
+  font-family: var(--font-display), 'Space Grotesk', sans-serif;
+  font-size: clamp(1.5rem, 2.6vw, 2rem);
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.plate-lead {
+  margin: 0 0 18px;
+  max-width: 60ch;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.plate-empty {
+  margin: 0 0 18px;
+  color: var(--amber);
+}
+
+.plate-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 340px;
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.plate-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.plate-shot {
+  display: grid;
+  grid-template-columns: 2.2em 1fr;
+  width: 100%;
+  padding: 11px 10px;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.plate-shot:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.plate-shot:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: -2px;
+}
+
+.plate-shot-on,
+.plate-shot-on:hover {
+  background: rgba(239, 234, 255, 0.13);
+}
+
+.plate-n {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.plate-reading {
+  display: block;
+  margin-top: 2px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.plate-unseen {
+  margin: 16px 0;
+}
+
+.plate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.picker-toggle:disabled {
+  cursor: not-allowed;
+}
+
+@media (max-width: 980px) {
+  .plate {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plate-photo {
+    max-width: 480px;
+  }
+}
+
+/* print the plate alone, as a negative: dark tracks on white saves ink */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+
+  body:has(.plate) * {
+    visibility: hidden;
+  }
+
+  .plate .plate-photo,
+  .plate .plate-photo canvas,
+  .plate .plate-title,
+  .plate .plate-list,
+  .plate .plate-list * {
+    visibility: visible;
+    color: #000 !important;
+  }
+
+  body:has(.plate) .hero,
+  body:has(.plate) .topbar,
+  body:has(.plate) .work-head,
+  body:has(.plate) .bench-grid,
+  body:has(.plate) .bench-chart,
+  body:has(.plate) footer {
+    display: none;
+  }
+
+  html,
+  body,
+  .console {
+    background: #fff !important;
+  }
+
+  .plate {
+    display: block;
+    margin: 0;
+  }
+
+  .plate-photo {
+    max-width: 118mm;
+    padding: 0;
+    margin: 0 0 6mm;
+    background: none;
+    border: 1px solid #000;
+  }
+
+  .plate-photo canvas {
+    filter: grayscale(1) invert(1) contrast(1.25);
+  }
+
+  .plate-list {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .plate-lead,
+  .plate-unseen,
+  .plate-actions,
+  .plate .chart-caption {
+    display: none;
+  }
+}
+
 .bench-chart {
   margin-top: clamp(24px, 3vw, 36px);
   background: var(--well);

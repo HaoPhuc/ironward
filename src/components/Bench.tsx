@@ -10,9 +10,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { NUCLIDES, TRAY_ORDER, ba } from '../data/nuclei.ts';
 import type { NuclideId } from '../data/nuclei.ts';
-import { barrierFor, bindingBalance, markersFor, resolveShot } from '../data/reactions.ts';
+import { barrierFor, bindingBalance, markersFor, massLedger, resolveShot } from '../data/reactions.ts';
 import type { ShotResult } from '../data/reactions.ts';
 import BAChart from './BAChart.tsx';
+import CloudPlate from './CloudPlate.tsx';
+import MassPanel from './MassPanel.tsx';
 import type { ChartArrow, ChartMarker } from './BAChart.tsx';
 import {
   artForFragment,
@@ -23,6 +25,10 @@ import {
 import type { AtomArt } from '../lib/atomArt.ts';
 import { advance, previewPath, simParamsFor, speedFor } from '../lib/coulombSim.ts';
 import type { SimParams } from '../lib/coulombSim.ts';
+import { outgoing, readPlate, trackWeight } from '../lib/cloudTracks.ts';
+import type { Outgoing } from '../lib/cloudTracks.ts';
+import { drawTrack, extend, newTrack } from '../lib/vapour.ts';
+import type { PlateShot, Track } from '../lib/vapour.ts';
 import { EMPTY_TALLY, PREDICTION_LABEL, addToTally, judge } from '../lib/predict.ts';
 import type { Judgement, Prediction, PredictTally } from '../lib/predict.ts';
 
@@ -37,6 +43,13 @@ const STAGE = { x: 280, y: 320 };
 const TARGET = { x: 280, y: 150 };
 const PULL_PER_MEV = 15;
 const MAX_KE = 20;
+
+/** Mist banks: centre as a share of the chamber, radius, drift rate. */
+const MIST = [
+  [0.25, 0.3, 300, 0.11],
+  [0.8, 0.5, 260, 0.08],
+  [0.4, 0.85, 340, 0.06],
+];
 
 const WARM = ['#ff8fc0', '#ff2e8f', '#ff1e4f', '#ffe1f0'];
 const COLD = ['#5ce8ff', '#8ff4ff', '#d8faff'];
@@ -82,23 +95,21 @@ interface ProductObj {
   art: AtomArt | null; // null → loose neutron
 }
 
-/** Neutrons / energy rays shooting out across the whole screen. */
-interface Streak {
+/** A neutron flying off. It leaves no track, so only the ball is drawn. */
+interface Loose {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  life: number;
-  max: number;
-  color: string;
 }
 
-interface Star {
-  x: number;
-  y: number;
-  r: number;
-  tw: number;
-  sp: number;
+/** The shot being recorded, from launch until it goes on the plate. */
+interface Recording {
+  projId: NuclideId;
+  targetId: NuclideId;
+  result: ShotResult | null;
+  out: Outgoing[];
+  tracks: Track[];
 }
 
 interface Scene {
@@ -107,12 +118,14 @@ interface Scene {
   params: SimParams | null;
   launchKe: number;
   scatterDone: boolean;
-  trail: Array<{ x: number; y: number }>;
+  shot: Recording | null;
+  /** The last finished shot, fading into the plate behind it. */
+  settling: { tracks: Track[]; t: number } | null;
   resolveT: number;
   targetFade: number;
   products: ProductObj[];
   sparks: Spark[];
-  streaks: Streak[];
+  loose: Loose[];
   rings: Ring[];
   texts: FloatTxt[];
   shake: number;
@@ -126,26 +139,28 @@ interface Scene {
   pullX: number;
   pullY: number;
   time: number;
-  stars: Star[];
 }
 
-function makeStars(): Star[] {
-  const stars: Star[] = [];
-  let s = 42;
-  const rnd = () => {
-    s = (s * 16807) % 2147483647;
-    return s / 2147483647;
-  };
-  for (let i = 0; i < 110; i++) {
-    stars.push({
-      x: rnd() * W,
-      y: rnd() * H,
-      r: 0.5 + rnd() * 1.2,
-      tw: rnd() * Math.PI * 2,
-      sp: 0.5 + rnd() * 1.8,
-    });
+/** How far a track grows per second once its particle is out of our hands. */
+const TRACK_SPEED = 900;
+/** Finished tracks stay in the chamber this faintly. */
+const PLATE_ALPHA = 0.26;
+
+// The plate outlives the Bench, so a trip to Plasma or Pile does not wipe it.
+let sessionPlate: PlateShot[] = [];
+
+/** Launch the tracks (and the loose neutrons) of everything leaving (x, y). */
+function release(s: Scene, x: number, y: number, out: Outgoing[]) {
+  if (!s.shot) return;
+  s.shot.out = out;
+  for (const o of out) {
+    const t = newTrack(o.label, o.charged, o.weight, x, y);
+    if (o.length > 0) extend(t, x + o.dir.x * o.length, y + o.dir.y * o.length);
+    s.shot.tracks.push(t);
+    if (!o.charged && s.shot.result?.scored) {
+      s.loose.push({ x, y, vx: o.dir.x * 620, vy: o.dir.y * 620 });
+    }
   }
-  return stars;
 }
 
 function freshScene(): Scene {
@@ -155,12 +170,13 @@ function freshScene(): Scene {
     params: null,
     launchKe: 0,
     scatterDone: false,
-    trail: [],
+    shot: null,
+    settling: null,
     resolveT: 0,
     targetFade: 1,
     products: [],
     sparks: [],
-    streaks: [],
+    loose: [],
     rings: [],
     texts: [],
     shake: 0,
@@ -173,7 +189,6 @@ function freshScene(): Scene {
     pullX: ANCHOR.x,
     pullY: ANCHOR.y,
     time: 0,
-    stars: makeStars(),
   };
 }
 
@@ -191,6 +206,9 @@ export default function Bench() {
   const [result, setResult] = useState<ShotResult | null>(null);
   const [totals, setTotals] = useState({ released: 0, absorbed: 0, shots: 0 });
   const [fireKe, setFireKe] = useState(5);
+  const [plate, setPlate] = useState<PlateShot[]>(sessionPlate);
+  /** A shot is under way: the pair must not change until it is on the plate. */
+  const [busy, setBusy] = useState(false);
   const [picker, setPicker] = useState<'none' | 'proj' | 'target'>('none');
 
   // --- predict before you shoot ---------------------------------------------
@@ -265,8 +283,20 @@ export default function Bench() {
     scene.launchKe = ke;
     scene.scatterDone = false;
     pendingRef.current = predictRef.current.on ? predictRef.current.choice : null;
-    scene.trail = [];
+    const shell = NUCLIDES[selRef.current.projectile];
+    scene.shot = {
+      projId: selRef.current.projectile,
+      targetId: selRef.current.target,
+      result: null,
+      out: [],
+      tracks: [
+        newTrack(shell.symbol, shell.Z > 0, trackWeight(ke, shell.A, shell.Z), ANCHOR.x, ANCHOR.y),
+      ],
+    };
+    scene.settling = null;
     scene.phase = 'flying';
+    setBusy(true);
+    setPicker('none');
     // small launch ring
     scene.rings.push({
       x: ANCHOR.x,
@@ -372,23 +402,6 @@ export default function Bench() {
     s.texts.push({ x, y, text, color, life: 1.5, max: 1.5, size });
   }
 
-  /** Neutrons (or energy rays) radiating across the whole screen. */
-  function spawnStreaks(s: Scene, x: number, y: number, count: number, palette: string[]) {
-    for (let i = 0; i < count; i++) {
-      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.5;
-      const sp = 560 + Math.random() * 320;
-      s.streaks.push({
-        x,
-        y,
-        vx: Math.cos(ang) * sp,
-        vy: Math.sin(ang) * sp,
-        life: 1.25,
-        max: 1.25,
-        color: palette[i % palette.length],
-      });
-    }
-  }
-
   // --- the loop ----------------------------------------------------------------
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -400,6 +413,22 @@ export default function Bench() {
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+    // finished tracks, laid down once each
+    const baked = document.createElement('canvas');
+    baked.width = W * dpr;
+    baked.height = H * dpr;
+    const bakedCtx = baked.getContext('2d');
+    bakedCtx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    let bakedShots: PlateShot[] = [];
+    const bake = () => {
+      if (!bakedCtx || bakedShots === sessionPlate) return;
+      if (sessionPlate.length < bakedShots.length) bakedCtx.clearRect(0, 0, W, H);
+      const from = sessionPlate.length < bakedShots.length ? 0 : bakedShots.length;
+      for (const shot of sessionPlate.slice(from)) {
+        for (const t of shot.tracks) drawTrack(bakedCtx, t, 1, true);
+      }
+      bakedShots = sessionPlate;
+    };
     let raf = 0;
     let last = performance.now();
 
@@ -426,12 +455,9 @@ export default function Bench() {
         const pArt = artForNuclide(s.proj.id);
         const tx = TARGET.x;
         const ty = TARGET.y;
+        const ownTrack = s.shot?.tracks[0];
         const mark = (x: number, y: number) => {
-          const lastPt = s.trail[s.trail.length - 1];
-          if (!lastPt || Math.hypot(x - lastPt.x, y - lastPt.y) > 11) {
-            s.trail.push({ x, y });
-            if (s.trail.length > 70) s.trail.shift();
-          }
+          if (ownTrack && Math.hypot(x - ownTrack.end.x, y - ownTrack.end.y) > 6) extend(ownTrack, x, y);
         };
 
         let contact = false;
@@ -453,6 +479,21 @@ export default function Bench() {
           applyResult(res);
           const cx = s.proj.x;
           const cy = s.proj.y;
+          if (s.shot) {
+            const v = Math.hypot(s.proj.vx, s.proj.vy) || 1;
+            const gap = Math.hypot(cx - tx, cy - ty) || 1;
+            s.shot.result = res;
+            // a rearrangement happens where they meet; the shot's track runs on to there
+            const met = res.kind === 'reaction' || res.kind === 'fission' || res.kind === 'be8' || res.kind === 'capture';
+            if (ownTrack) extend(ownTrack, met ? tx : cx, met ? ty : cy);
+            const out = outgoing(
+              res,
+              { x: s.proj.vx / v, y: s.proj.vy / v },
+              { x: (cx - tx) / gap, y: (cy - ty) / gap },
+              Math.random
+            );
+            release(s, tx, ty, out);
+          }
 
           if (res.kind === 'fission') {
             s.phase = 'resolving';
@@ -466,12 +507,11 @@ export default function Bench() {
             ring(s, tx, ty, 'rgba(255, 46, 143, 0.9)', 300, 3.5, 0.7);
             ring(s, STAGE.x, STAGE.y, 'rgba(255, 90, 158, 0.95)', 380, 4.5, 0.9);
             ring(s, STAGE.x, STAGE.y, 'rgba(255, 190, 225, 0.5)', 520, 2.5, 1.2);
-            // fragments take centre stage; neutrons shoot out across the screen
+            // fragments take centre stage; neutrons fly off untracked
             s.products = [
               { x: STAGE.x - 120, y: STAGE.y, vx: -14, vy: 0, art: artForFragment('light') },
               { x: STAGE.x + 120, y: STAGE.y, vx: 14, vy: 0, art: artForFragment('heavy') },
             ];
-            spawnStreaks(s, STAGE.x, STAGE.y, (res.fissionNeutrons ?? 2) * 2 + 2, COLD);
             floatText(s, STAGE.x, STAGE.y + 128, 'fission!', '#ff9ec8', 22);
             floatText(s, STAGE.x, STAGE.y + 172, '+200 MeV', '#ff9ec8', 36);
           } else if (res.kind === 'reaction') {
@@ -485,13 +525,10 @@ export default function Bench() {
             burst(s, STAGE.x, STAGE.y, 10, COLD, 220, 0.8, 2.2);
             ring(s, STAGE.x, STAGE.y, 'rgba(255, 46, 143, 0.9)', 320, 4, 0.8);
             ring(s, STAGE.x, STAGE.y, 'rgba(255, 190, 225, 0.5)', 460, 2, 1);
-            // the new element takes centre stage; neutrons shoot out
+            // the new element takes centre stage; neutrons fly off untracked
             const stageItems: ProductObj[] = [];
-            let neutrons = 0;
             for (const spec of res.products) {
-              if (spec.id === 'n') {
-                neutrons += spec.count;
-              } else if (spec.id) {
+              if (spec.id && spec.id !== 'n') {
                 for (let i = 0; i < spec.count; i++) {
                   stageItems.push({ x: 0, y: 0, vx: 0, vy: 0, art: artForNuclide(spec.id) });
                 }
@@ -504,12 +541,6 @@ export default function Bench() {
               p.vx = (i - (nItems - 1) / 2) * 6;
             });
             s.products = stageItems;
-            if (neutrons > 0) {
-              spawnStreaks(s, STAGE.x, STAGE.y, neutrons * 2 + 2, COLD);
-            } else {
-              // aneutronic: golden energy rays instead
-              spawnStreaks(s, STAGE.x, STAGE.y, 6, WARM);
-            }
             const name = res.products
               .map((p) =>
                 p.id ? NUCLIDES[p.id].symbol : p.schematic === 'light' ? 'light frag.' : 'heavy frag.'
@@ -532,7 +563,6 @@ export default function Bench() {
               { x: STAGE.x - 90, y: STAGE.y, vx: -20, vy: 0, art: heArt },
               { x: STAGE.x + 90, y: STAGE.y, vx: 20, vy: 0, art: heArt },
             ];
-            spawnStreaks(s, STAGE.x, STAGE.y, 6, COLD);
             floatText(s, STAGE.x, STAGE.y + 128, 'Be-8 falls apart', '#9fd8ff', 20);
             floatText(s, STAGE.x, STAGE.y + 172, '−0.09 MeV', '#9fd8ff', 30);
           } else if (res.kind === 'capture') {
@@ -615,6 +645,37 @@ export default function Bench() {
         }
       }
 
+      // tracks go on condensing after their particle has passed
+      if (s.shot) {
+        s.shot.tracks.forEach((t, i) => {
+          if (calm.matches) t.reach = Infinity;
+          else if (i === 0 && s.proj) t.reach = t.length;
+          else t.reach += TRACK_SPEED * dt;
+        });
+        // the shot is over: its tracks go on the plate and stay there
+        if (s.phase === 'idle') {
+          const { projId, targetId, result: res, out, tracks } = s.shot;
+          sessionPlate = [
+            ...sessionPlate,
+            {
+              n: (sessionPlate[sessionPlate.length - 1]?.n ?? 0) + 1,
+              title: res && res.scored ? res.channelName : `${NUCLIDES[projId].symbol} onto ${NUCLIDES[targetId].symbol}`,
+              reading: readPlate(res, projId, out),
+              tracks,
+            },
+          ];
+          setPlate(sessionPlate);
+          setBusy(false);
+          s.settling = { tracks, t: 0 };
+          s.shot = null;
+        }
+      }
+      if (s.settling) {
+        s.settling.t += dt;
+        for (const t of s.settling.tracks) t.reach += TRACK_SPEED * dt;
+        if (s.settling.t > 1.6) s.settling = null;
+      }
+
       // sparks / rings / texts
       for (const sp of s.sparks) {
         sp.x += sp.vx * dt;
@@ -624,12 +685,11 @@ export default function Bench() {
         sp.life -= dt;
       }
       s.sparks = s.sparks.filter((sp) => sp.life > 0);
-      for (const st of s.streaks) {
-        st.x += st.vx * dt;
-        st.y += st.vy * dt;
-        st.life -= dt;
+      for (const n of s.loose) {
+        n.x += n.vx * dt;
+        n.y += n.vy * dt;
       }
-      s.streaks = s.streaks.filter((st) => st.life > 0);
+      s.loose = s.loose.filter((n) => n.x > -20 && n.x < W + 20 && n.y > -20 && n.y < H + 20);
       for (const r of s.rings) {
         r.r += r.vr * dt;
         r.life -= dt;
@@ -655,28 +715,25 @@ export default function Bench() {
       ctx.fillStyle = bg;
       ctx.fillRect(-20, -20, W + 40, H + 40);
 
-      // nebula wisps
-      const neb1 = ctx.createRadialGradient(W * 0.3, H * 0.2, 20, W * 0.3, H * 0.2, 320);
-      neb1.addColorStop(0, 'rgba(255, 46, 143, 0.15)');
-      neb1.addColorStop(1, 'rgba(255, 46, 143, 0)');
-      ctx.fillStyle = neb1;
-      ctx.fillRect(0, 0, W, H);
-      const neb2 = ctx.createRadialGradient(W * 0.75, H * 0.8, 20, W * 0.75, H * 0.8, 300);
-      neb2.addColorStop(0, 'rgba(0, 205, 225, 0.13)');
-      neb2.addColorStop(1, 'rgba(0, 205, 225, 0)');
-      ctx.fillStyle = neb2;
-      ctx.fillRect(0, 0, W, H);
-
-      // stars
-      for (const st of s.stars) {
-        const tw = 0.45 + 0.55 * Math.abs(Math.sin(s.time * st.sp + st.tw));
-        ctx.globalAlpha = tw;
-        ctx.fillStyle = '#e8ddff';
-        ctx.beginPath();
-        ctx.arc(st.x, st.y, st.r, 0, Math.PI * 2);
-        ctx.fill();
+      // alcohol vapour drifting through the chamber
+      const drift = calm.matches ? 0 : s.time;
+      for (const [fx, fy, r, rate] of MIST) {
+        const mx = W * fx + Math.sin(drift * rate) * 46;
+        const my = H * fy + Math.cos(drift * rate * 0.8) * 26;
+        const mist = ctx.createRadialGradient(mx, my, 10, mx, my, r);
+        mist.addColorStop(0, 'rgba(196, 184, 236, 0.1)');
+        mist.addColorStop(1, 'rgba(196, 184, 236, 0)');
+        ctx.fillStyle = mist;
+        ctx.fillRect(-20, -20, W + 40, H + 40);
       }
-      ctx.globalAlpha = 1;
+
+      // every earlier shot of the session
+      bake();
+      if (bakedShots.length) {
+        ctx.globalAlpha = PLATE_ALPHA;
+        ctx.drawImage(baked, 0, 0, W, H);
+        ctx.globalAlpha = 1;
+      }
 
       // the target's Coulomb repulsion: contours close up where it pushes
       // hardest. A neutron feels none of it, so for a neutron shot they vanish.
@@ -699,6 +756,13 @@ export default function Bench() {
         });
       }
 
+      // vapour tracks of this shot, then its fade into the plate
+      for (const t of s.shot?.tracks ?? []) drawTrack(ctx, t, 1);
+      if (s.settling) {
+        const left = Math.max(0, 1 - s.settling.t / 1.6);
+        for (const t of s.settling.tracks) drawTrack(ctx, t, left);
+      }
+
       // target atom (fades while reacting)
       const tArt = artForNuclide(s.targetId);
       const wob = s.phase === 'idle' ? Math.sin(s.time * 1.4) * 1.6 : 0;
@@ -707,17 +771,6 @@ export default function Bench() {
         alpha: s.targetFade,
         hot: Math.max(0, hot),
       });
-
-      // beam from the impact point down to the stage
-      if (s.phase === 'resolving' && s.resolveT < 0.35) {
-        const ba2 = 1 - s.resolveT / 0.35;
-        ctx.strokeStyle = `rgba(255, 46, 143, ${0.8 * ba2})`;
-        ctx.lineWidth = 3 + 5 * ba2;
-        ctx.beginPath();
-        ctx.moveTo(TARGET.x, TARGET.y);
-        ctx.lineTo(STAGE.x, STAGE.y);
-        ctx.stroke();
-      }
 
       // products (centre-stage reveal, scaled up)
       const appear = s.phase === 'resolving' ? Math.min(1, s.resolveT * 2.2) : 1;
@@ -733,28 +786,6 @@ export default function Bench() {
         } else {
           drawLooseNucleon(ctx, p.x, p.y, s.time, { alpha: appear });
         }
-      }
-
-      // trail
-      if (s.trail.length > 1) {
-        const charged = NUCLIDES[s.projId].Z > 0 && NUCLIDES[s.targetId].Z > 0;
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.lineCap = 'round';
-        ctx.strokeStyle = charged ? '#ff5a9e' : '#5ce8ff';
-        for (let i = 1; i < s.trail.length; i++) {
-          const f = i / s.trail.length;
-          for (const [width, alpha] of [[9 * f, 0.16], [3 * f, 0.7]]) {
-            ctx.globalAlpha = alpha * f * (s.proj ? 1 : 0.35);
-            ctx.lineWidth = Math.max(0.5, width);
-            ctx.beginPath();
-            ctx.moveTo(s.trail[i - 1].x, s.trail[i - 1].y);
-            ctx.lineTo(s.trail[i].x, s.trail[i].y);
-            ctx.stroke();
-          }
-        }
-        ctx.restore();
-        ctx.globalAlpha = 1;
       }
 
       // projectile
@@ -824,19 +855,7 @@ export default function Bench() {
       }
       ctx.globalAlpha = 1;
 
-      // neutrons / energy rays streaking across the whole screen
-      for (const st of s.streaks) {
-        const a = Math.max(0, st.life / st.max);
-        ctx.globalAlpha = a * 0.9;
-        ctx.strokeStyle = st.color;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(st.x - st.vx * 0.07, st.y - st.vy * 0.07);
-        ctx.lineTo(st.x, st.y);
-        ctx.stroke();
-        drawLooseNucleon(ctx, st.x, st.y, s.time, { alpha: a, scale: 0.7 });
-      }
-      ctx.globalAlpha = 1;
+      for (const n of s.loose) drawLooseNucleon(ctx, n.x, n.y, s.time);
 
       // shockwave rings
       for (const r of s.rings) {
@@ -855,6 +874,11 @@ export default function Bench() {
         ctx.fillStyle = t.color;
         ctx.font = `700 ${t.size}px "Source Sans 3", sans-serif`;
         ctx.textAlign = 'center';
+        // a dark edge keeps the words readable over a track
+        ctx.strokeStyle = '#130a2c';
+        ctx.lineWidth = 6;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(t.text, t.x, t.y);
         ctx.fillText(t.text, t.x, t.y);
       }
       ctx.globalAlpha = 1;
@@ -920,6 +944,7 @@ export default function Bench() {
 
   // --- panel data ---------------------------------------------------------------
   const balance = result ? bindingBalance(result) : null;
+  const ledger = result ? massLedger(result) : null;
   const markerData = result
     ? (() => {
         const { reactantMarkers, productMarkers } = markersFor(result);
@@ -963,7 +988,7 @@ export default function Bench() {
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
-              aria-label="Vertical slingshot observation chamber. Drag the projectile back and release to fire, choose marbles with the corner pickers, or use the presets and the fire button. Charged shots curve under Coulomb repulsion."
+              aria-label="Vertical slingshot cloud chamber. Drag the projectile back and release to fire, choose marbles with the corner pickers, or use the presets and the fire button. Charged shots curve under Coulomb repulsion."
             />
 
             {/* marble picker — projectile, bottom-left corner */}
@@ -971,6 +996,7 @@ export default function Bench() {
               <button
                 type="button"
                 className="picker-toggle"
+                disabled={busy}
                 onClick={() => setPicker(picker === 'proj' ? 'none' : 'proj')}
                 aria-expanded={picker === 'proj'}
               >
@@ -1002,6 +1028,7 @@ export default function Bench() {
               <button
                 type="button"
                 className="picker-toggle"
+                disabled={busy}
                 onClick={() => setPicker(picker === 'target' ? 'none' : 'target')}
                 aria-expanded={picker === 'target'}
               >
@@ -1123,24 +1150,24 @@ export default function Bench() {
                 type="button"
                 className="btn"
                 onClick={() => fireAtKe(fireKe)}
-                disabled={mustPredict}
-                title={mustPredict ? 'Make a prediction first' : undefined}
+                disabled={mustPredict || busy}
+                title={busy ? 'Wait for this shot to finish' : mustPredict ? 'Make a prediction first' : undefined}
               >
-                Fire at this KE
+                {busy ? 'Shot under way' : 'Fire at this KE'}
               </button>
             </div>
 
             <div className="preset-row">
               <span className="row-label">{predictOn ? 'Set up' : 'Try these'}</span>
               {presets.map((p) => (
-                <button key={p.label} type="button" className="btn btn-preset" onClick={() => applyPreset(p)}>
+                <button key={p.label} type="button" className="btn btn-preset" disabled={busy} onClick={() => applyPreset(p)}>
                   {p.label}
                 </button>
               ))}
             </div>
           </div>
 
-          <div className="panel">
+          <MassPanel fraction={ledger?.fraction ?? null} shotKey={result}>
             <h3 className="panel-title">Last shot</h3>
             {!result && (
               <p className="muted">
@@ -1183,6 +1210,20 @@ export default function Bench() {
                 </div>
                 {result.q !== null && result.q < 0 && (
                   <p className="q-neg-label">energy in, not out</p>
+                )}
+                {ledger && ledger.fraction > 0 && (
+                  <p className="mass-line">
+                    {ledger.beforeU.toFixed(4)} u went in and {(ledger.beforeU - ledger.lostU).toFixed(4)} u
+                    came out. The missing {ledger.lostU.toFixed(4)} u, {(ledger.fraction * 100).toFixed(2)}% of
+                    the mass, is this energy: E = mc². The corner missing from this panel is that share of
+                    its area.
+                  </p>
+                )}
+                {ledger && ledger.fraction < 0 && (
+                  <p className="mass-line">
+                    Be-8 is {Math.abs(ledger.lostU).toFixed(4)} u heavier than two He4, too little to draw on
+                    this panel. The extra mass came from the shot&apos;s energy.
+                  </p>
                 )}
                 {result.qPerNucleon !== null && result.scored && (
                   <p className="q-per-nucleon">
@@ -1238,12 +1279,13 @@ export default function Bench() {
                       Per event, fission (~200 MeV) dwarfs D+T (17.6 MeV). Per nucleon it is the
                       other way round: D+T ~3.5 MeV, fission ~0.85 MeV.
                     </p>
+                    <p>The missing corner shows it: D+T turns 0.38% of its mass into energy, fission 0.09%.</p>
                     <p>D+T releases less energy per event than fission, and more energy per kilogram.</p>
                   </div>
                 )}
               </div>
             )}
-          </div>
+          </MassPanel>
 
           <div className="panel">
             <h3 className="panel-title">Running totals</h3>
@@ -1299,6 +1341,16 @@ export default function Bench() {
           </p>
         </aside>
       </div>
+
+      <CloudPlate
+        shots={plate}
+        width={W}
+        height={H}
+        onClear={() => {
+          sessionPlate = [];
+          setPlate(sessionPlate);
+        }}
+      />
 
       <div className="bench-chart">
         <h3 className="panel-title">The binding-energy curve</h3>
