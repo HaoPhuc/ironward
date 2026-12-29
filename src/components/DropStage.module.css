@@ -1,0 +1,179 @@
+.scene + .scene {
+  margin-top: clamp(48px, 7vw, 88px);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+  margin-bottom: 14px;
+}
+
+.head h2 {
+  margin: 0;
+  font-family: var(--font-display), 'Space Grotesk', sans-serif;
+  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  font-weight: 500;
+  line-height: 1.15;
+}
+
+.head p {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+/* scene and hill are one object: the hill is the ground the scene stands on */
+.stage {
+  overflow: hidden;
+  border-radius: 4px;
+  background: #0d0820;
+}
+
+.stage canvas {
+  display: block;
+  width: 100%;
+  touch-action: pan-y;
+}
+
+.grab {
+  cursor: grab;
+}
+
+.grab:active {
+  cursor: grabbing;
+}
+
+.hill {
+  position: relative;
+  border-top: 1px solid rgba(239, 234, 255, 0.14);
+}
+
+.hill:has(input:focus-visible) {
+  outline: 2px solid var(--cyan);
+  outline-offset: -3px;
+}
+
+.hill svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.hill input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: pan-y;
+}
+
+.hill input::-webkit-slider-thumb {
+  width: 32px;
+  height: 168px;
+}
+
+.hill input::-moz-range-thumb {
+  width: 32px;
+  height: 168px;
+}
+
+.slope {
+  fill: none;
+  stroke: #c9b8ff;
+  stroke-width: 2.5;
+}
+
+.level {
+  stroke: rgba(239, 234, 255, 0.28);
+  stroke-dasharray: 4 6;
+}
+
+.out {
+  stroke: var(--magenta);
+  stroke-width: 2.5;
+}
+
+.outHead {
+  fill: var(--magenta);
+}
+
+.outText,
+.note {
+  font-size: 14px;
+  font-weight: 600;
+  fill: var(--ink);
+}
+
+.note {
+  font-weight: 400;
+  font-size: 13px;
+  fill: var(--muted);
+}
+
+.ball {
+  fill: #fff;
+  stroke: #0d0820;
+  stroke-width: 2;
+}
+
+.foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px 40px;
+  align-items: start;
+  margin-top: 18px;
+}
+
+.say {
+  min-height: 92px;
+  max-width: 60ch;
+}
+
+.say h3 {
+  margin: 0 0 4px;
+  font-family: var(--font-display), 'Space Grotesk', sans-serif;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.say p {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.freeze {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px;
+  font-size: 15px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.freeze input {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--magenta);
+}
+
+@media (max-width: 900px) {
+  .foot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .say {
+    min-height: 124px;
+  }
+}

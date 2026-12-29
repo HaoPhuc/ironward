@@ -78,6 +78,7 @@ configuration is needed; everything is client-side.)
 - `src/lib/cloudTracks.ts` — what leaves a collision and what a cloud chamber would show of it: momentum-conserving directions, range, ionisation. Neutrons leave no track.
 - `src/lib/vapour.ts`, `src/components/CloudPlate.tsx` — droplet drawing and the session plate.
 - `src/components/MassPanel.tsx` — the result panel that loses its own missing mass, to scale by area.
+- `app/drops/`, `src/components/DropStage.tsx`, `src/lib/drops.ts` — prototype at `/drops`, not linked from the game: fusion and fission as liquid drops you can pull, with an energy hill as the timeline. Drops keep their volume; the hills are sketches.
 - `src/lib/atomArt.ts` — nucleon-cluster atom rendering (Z protons, A−Z neutrons, orbiting electrons) for the observation chamber.
 - `src/lib/coulombSim.ts` — the Coulomb repulsion flight sim; scaled so a head-on shot turns back exactly when KE < 0.15·B, matching the rules engine.
 - `src/lib/predict.ts` — predict-before-you-shoot: turns a shot result into "energy out / energy in / no reaction", grades the student's prediction (right, half right, wrong) and explains the gap, keeping "did the nuclei touch?" (barrier) apart from "what did it release?" (Q).

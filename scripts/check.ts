@@ -2,6 +2,7 @@
 import { bindingBalance, massLedger, resolveShot } from '../src/data/reactions.ts';
 import { NUCLIDES, massU } from '../src/data/nuclei.ts';
 import { OFF_PLATE, outgoing, rangeMm, readPlate } from '../src/lib/cloudTracks.ts';
+import { FISSION, FUSION, joined, roll, volume, volumeOf } from '../src/lib/drops.ts';
 import { judge, outcomeOf } from '../src/lib/predict.ts';
 import type { Prediction } from '../src/lib/predict.ts';
 import {
@@ -255,6 +256,50 @@ check(
     )
   )
 );
+
+// 16. Liquid drops: volume and nucleons are kept, and the hill decides.
+const STEPS = Array.from({ length: 101 }, (_, i) => i / 100);
+for (const [name, story, A, counts] of [
+  ['fusion', FUSION, 5, [2, 1, 2]],
+  ['fission', FISSION, 234, [1, 2]],
+] as const) {
+  let worst = 0;
+  const seen: number[] = [];
+  let sane = true;
+  for (const half of [5, 7.3, 14, 20]) {
+    if (name === 'fission' && half < 14) continue;
+    for (const t of STEPS) {
+      const m = story.at(t, half);
+      const v = volume(m.drops.map((d) => d.body));
+      worst = Math.max(worst, Math.abs(v / volumeOf(A) - 1));
+      if (half === 20 || (name === 'fusion' && half === 7.3)) seen.push(m.drops.length);
+      if (m.nucleons.some((n) => !Number.isFinite(n.x + n.y))) sane = false;
+    }
+  }
+  const order = seen.filter((n, i) => i === 0 || n !== seen[i - 1]);
+  check(`${name} drop keeps its volume`, worst < 0.005, `worst ${(worst * 100).toFixed(3)}%`);
+  check(`${name} drop count goes ${counts.join('→')}`, order.length >= counts.length && counts.every((c, i) => order[i] === c), order.join(','));
+  check(`${name} nucleons stay finite`, sane);
+  const settle = (t: number) => {
+    let r = { t, v: 0 };
+    let secs = 0;
+    while (secs < 12 && r.t > 0 && r.t < 1) {
+      r = roll(r, story.hill, 1 / 60);
+      secs += 1 / 60;
+    }
+    return { end: r.t, secs };
+  };
+  const back = settle(story.top - 0.04);
+  const on = settle(story.top + 0.04);
+  check(`${name} let go before the top goes back`, back.end === 0 && back.secs < 5, JSON.stringify(back));
+  check(`${name} let go past the top runs on`, on.end === 1 && on.secs < 5, JSON.stringify(on));
+}
+const fiss = FISSION.at(1, 20).nucleons;
+const fus = FUSION.at(1, 7.3).nucleons;
+check('fission drop holds 92 p + 144 n', fiss.length === 236 && fiss.filter((n) => n.proton).length === 92);
+check('fusion drop holds 2 p + 3 n', fus.length === 5 && fus.filter((n) => n.proton).length === 2);
+const alone = joined(94, 140, 30, 1.7);
+check('split drops have the right sizes', Math.abs(volume([alone[0]]) / volumeOf(94) - 1) < 0.01);
 
 // --- Pile preset tuning -----------------------------------------------------
 function simulate(rows: string[], generations: number, trials: number) {
