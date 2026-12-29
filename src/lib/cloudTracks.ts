@@ -29,6 +29,9 @@ export interface Outgoing {
   /** 0…1, how dense the droplets are. */
   weight: number;
   A: number;
+  Z: number;
+  /** The stocked nuclide, when it is one. */
+  id?: NuclideId;
   /** Speed in √(MeV per nucleon); null for the schematic fragments. */
   v: number | null;
 }
@@ -77,6 +80,8 @@ function particle(id: NuclideId, vx: number, vy: number): Outgoing {
     length: Z > 0 ? trackLength(rangeMm(E, A, Z)) : OFF_PLATE,
     weight: trackWeight(E, A, Z),
     A,
+    Z,
+    id,
     v,
   };
 }
@@ -114,19 +119,21 @@ export function outgoing(result: ShotResult, dir: Vec, normal: Vec, rnd: () => n
   }
   if (result.kind === 'fission') {
     const ang = rnd() * Math.PI * 2;
-    const fragment = (label: string, a: number, length: number, A: number): Outgoing => ({
+    // the 38 and 54 protons only colour the drawing; they add up to uranium's 92
+    const fragment = (label: string, a: number, length: number, A: number, Z: number): Outgoing => ({
       label,
       dir: { x: Math.cos(a), y: Math.sin(a) },
       charged: true,
       length,
       weight: 1,
       A,
+      Z,
       v: null,
     });
     const [light, heavy] = result.products;
     return [
-      fragment('light fragment', ang, 132, light.schematicA ?? 0),
-      fragment('heavy fragment', ang + Math.PI, 104, heavy.schematicA ?? 0),
+      fragment('light fragment', ang, 132, light.schematicA ?? 0, 38),
+      fragment('heavy fragment', ang + Math.PI, 104, heavy.schematicA ?? 0, 54),
       ...Array.from({ length: result.fissionNeutrons ?? 0 }, () => {
         const a = rnd() * Math.PI * 2;
         return { ...particle('n', Math.cos(a), Math.sin(a)), v: null };

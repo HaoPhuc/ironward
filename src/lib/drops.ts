@@ -1,7 +1,7 @@
 // Ironward — nuclei as liquid drops.
 //
-// Pure geometry and motion for the drop prototype; the drawing lives in
-// src/components/DropStage.tsx. Rules it holds to:
+// Pure geometry and motion, plus the two stories of the /drops prototype. The
+// drawing lives in dropArt.ts, the Bench's collisions in collide.ts. Rules:
 // 1. Nuclear matter hardly compresses, so a drop keeps its volume however it is
 //    stretched, joined or pinched. Radii go as A^(1/3). One unit = one nucleon.
 // 2. A split or a merge keeps the centre of mass where it was.
@@ -118,23 +118,32 @@ export function joined(A1: number, A2: number, d: number, reach: number, samples
  * `v` its place across the drop (-1…1). Following fixed (u, v) is how an
  * incompressible drop carries its nucleons along as it changes shape.
  */
-export function place(bodies: Body[], u: number, v: number): { x: number; y: number } {
-  const goal = clamp01(u) * volume(bodies);
+export function carry(bodies: Body[]): (u: number, v: number) => { x: number; y: number } {
+  const steps: Array<{ p: Slice; q: Slice; until: number; dv: number }> = [];
   let seen = 0;
   for (const b of bodies) {
     for (let i = 1; i < b.length; i++) {
       const p = b[i - 1];
       const q = b[i];
       const dv = ((q.z - p.z) * Math.PI * (p.r * p.r + p.r * q.r + q.r * q.r)) / 3;
-      if (seen + dv >= goal && dv > 0) {
-        const f = (goal - seen) / dv;
-        return { x: mix(p.z, q.z, f), y: v * mix(p.r, q.r, f) };
-      }
+      if (dv <= 0) continue;
       seen += dv;
+      steps.push({ p, q, until: seen, dv });
     }
   }
-  const last = bodies[bodies.length - 1];
-  return { x: last[last.length - 1].z, y: 0 };
+  return (u, v) => {
+    const goal = clamp01(u) * seen;
+    let lo = 0;
+    let hi = steps.length - 1;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (steps[m].until >= goal) hi = m;
+      else lo = m + 1;
+    }
+    const { p, q, until, dv } = steps[lo];
+    const f = clamp01((goal - until + dv) / dv);
+    return { x: mix(p.z, q.z, f), y: v * mix(p.r, q.r, f) };
+  };
 }
 
 // --- the two stories ---------------------------------------------------------
@@ -145,6 +154,8 @@ export interface Nucleon {
   /** -1 at the back of the drop, 1 at the front. */
   depth: number;
   proton: boolean;
+  /** Which drop holds it; worked out from its place when left out. */
+  home?: number;
 }
 
 export interface Drop {
@@ -152,10 +163,15 @@ export interface Drop {
   /** Direction of the body's axis, radians. */
   angle: number;
   label: string;
+  /** Name above the drop instead of below, out of an incoming shot's way. */
+  above?: boolean;
   /** 0 floppy … 1 taut, from binding energy per nucleon. */
   taut: number;
-  /** 1 with a skin; fades to 0 for a lone neutron, which is no drop at all. */
+  /** 1 with a skin; fades to 0 for a lone nucleon, which is no drop at all. */
   skin: number;
+  /** How far the whole drop has moved off its axis. */
+  dx?: number;
+  dy?: number;
 }
 
 export interface Moment {
@@ -279,6 +295,8 @@ export const FUSION: Story = {
     const apart = bodies.length > 1;
     const names = before ? ['D', 'T'] : ['He4', 'n'];
     const taut = before ? [TAUT.D, TAUT.T] : [TAUT.He4, 1];
+    const inFirst = carry(first);
+    const inSecond = carry(second);
     return {
       drops: bodies.map((body, i) => ({
         body,
@@ -288,8 +306,8 @@ export const FUSION: Story = {
         skin: apart && names[i] === 'n' ? 1 - smooth(0.72, 0.84, t) : 1,
       })),
       nucleons: DT.map((n) => {
-        const a = place(first, n.u, n.v);
-        const b = turn(place(second, n.u2, n.v2), THROW);
+        const a = inFirst(n.u, n.v);
+        const b = turn(inSecond(n.u2, n.v2), THROW);
         return { x: mix(a.x, b.x, swap), y: mix(a.y, b.y, swap), depth: 1, proton: n.proton };
       }),
       glow: smooth(0.4, 0.58, t) * (1 - smooth(0.62, 1, t)),
@@ -366,6 +384,7 @@ export const FISSION: Story = {
     const bodies = joined(LIGHT, HEAVY, FISSION.apart(t, half), NECK, 120);
     const apart = bodies.length > 1;
     const free = clamp01((t - 0.7) / 0.3);
+    const inside = carry(bodies);
     return {
       drops: [
         ...bodies.map((body, i) => ({
@@ -377,9 +396,9 @@ export const FISSION: Story = {
         })),
       ],
       nucleons: [
-        ...FLUID.map((n) => ({ ...place(bodies, n.u, n.v), depth: n.depth, proton: n.proton })),
+        ...FLUID.map((n) => ({ ...inside(n.u, n.v), depth: n.depth, proton: n.proton })),
         ...FREED.map((n) => {
-          const p = place(bodies, n.u, n.v);
+          const p = inside(n.u, n.v);
           const fly = 8.2 * free;
           // leave the fragment they were in, then fly clear of it
           return {

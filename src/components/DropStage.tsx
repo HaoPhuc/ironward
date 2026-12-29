@@ -7,7 +7,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { FISSION, FUSION, height, roll, slopeAt, stageAt } from '../lib/drops.ts';
-import type { Drop, Moment, Story } from '../lib/drops.ts';
+import type { Moment, Story } from '../lib/drops.ts';
+import { INK, LABEL_FONT, drawMoment, drawNucleon } from '../lib/dropArt.ts';
 import css from './DropStage.module.css';
 
 interface Scene {
@@ -65,36 +66,7 @@ const SCENES: Record<'fusion' | 'fission', Scene> = {
 const HILL_H = 168;
 /** Half the slider's thumb: the hill is inset by it so ball and thumb line up. */
 const INSET = 16;
-const INK = '#efeaff';
 const PUSH = '#33e6f0';
-
-let sprites: { proton: HTMLCanvasElement; neutron: HTMLCanvasElement } | null = null;
-
-function ballSprite(light: string, mid: string, dark: string) {
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  if (g) {
-    const f = g.createRadialGradient(24, 22, 2, 32, 32, 30);
-    f.addColorStop(0, light);
-    f.addColorStop(0.45, mid);
-    f.addColorStop(1, dark);
-    g.fillStyle = f;
-    g.beginPath();
-    g.arc(32, 32, 30, 0, Math.PI * 2);
-    g.fill();
-  }
-  return c;
-}
-
-const getSprites = () =>
-  (sprites ??= {
-    proton: ballSprite('#ffd3e6', '#ff4d9c', '#8d1257'),
-    neutron: ballSprite('#ffffff', '#a9b8e6', '#465089'),
-  });
-
-const middle = (d: Drop) => (d.body[0].z + d.body[d.body.length - 1].z) / 2;
-const widest = (d: Drop) => d.body.reduce((m, s) => Math.max(m, s.r), 0);
 
 function arrow(ctx: CanvasRenderingContext2D, x: number, y: number, len: number, color: string) {
   const d = Math.sign(len);
@@ -173,7 +145,6 @@ export default function DropStage({ kind }: { kind: 'fusion' | 'fission' }) {
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const { proton, neutron } = getSprites();
     let raf = 0;
     let last = performance.now();
     let shown = -1;
@@ -224,103 +195,13 @@ export default function DropStage({ kind }: { kind: 'fusion' | 'fission' }) {
       ctx.save();
       ctx.translate(w / 2, h / 2);
 
-      // outlines first: the nucleons are drawn between two coats of the skin
-      const shapes = m.drops.map((d) => {
-        const mid = middle(d);
-        const amp = swing * (1.15 - 0.55 * d.taut);
-        const sz = 1 + amp;
-        const sr = 1 / Math.sqrt(1 + amp);
-        const ripple = calm.matches ? 0 : 0.03 * (1 - d.taut);
-        const path = new Path2D();
-        const n = d.body.length - 1;
-        const at = (i: number, side: number) => {
-          const p = d.body[i];
-          const wave = 1 + ripple * Math.sin((i / n) * 9 + clock * 2.6 + side);
-          const z = (mid + (p.z - mid) * sz) * u;
-          const y = side * p.r * sr * wave * u;
-          return [z * Math.cos(d.angle) - y * Math.sin(d.angle), z * Math.sin(d.angle) + y * Math.cos(d.angle)] as const;
-        };
-        for (let i = 0; i <= n; i++) path.lineTo(...at(i, 1));
-        for (let i = n - 1; i > 0; i--) path.lineTo(...at(i, -1));
-        path.closePath();
-        return {
-          d,
-          path,
-          sz,
-          sr,
-          cx: mid * Math.cos(d.angle),
-          cy: mid * Math.sin(d.angle),
-          half: (d.body[n].z - d.body[0].z) / 2,
-          r: widest(d),
-        };
+      const incoming = s.script && s.script.arrive > 0;
+      drawMoment(ctx, incoming ? { ...m, drops: m.drops.map((d) => ({ ...d, label: 'U-235' })) } : m, u, {
+        swing,
+        clock: calm.matches ? null : clock,
+        ball: scene.ball,
+        bounds: { x: w / 2, top: -h / 2, bottom: h / 2 - 10 },
       });
-      for (const { d, path } of shapes) {
-        ctx.globalAlpha = d.skin;
-        ctx.fillStyle = 'rgba(66, 40, 138, 0.62)';
-        ctx.fill(path);
-      }
-
-      ctx.globalAlpha = 1;
-
-      const size = scene.ball * u;
-      const order = m.nucleons.map((_, k) => k).sort((a, b) => m.nucleons[a].depth - m.nucleons[b].depth);
-      const paintBall = (k: number, home: (typeof shapes)[number] | undefined) => {
-        const n = m.nucleons[k];
-        let { x, y } = n;
-        // ride along with the ringing of the drop that holds this one
-        if (home) {
-          const c = Math.cos(home.d.angle);
-          const sn = Math.sin(home.d.angle);
-          const z = ((x - home.cx) * c + (y - home.cy) * sn) * home.sz;
-          const r = (-(x - home.cx) * sn + (y - home.cy) * c) * home.sr;
-          x = home.cx + z * c - r * sn;
-          y = home.cy + z * sn + r * c;
-        }
-        const near = (n.depth + 1) / 2;
-        const r = size * (0.78 + 0.22 * near);
-        ctx.globalAlpha = 0.3 + 0.65 * near;
-        ctx.drawImage(n.proton ? proton : neutron, x * u - r, y * u - r, r * 2, r * 2);
-      };
-      const homes = m.nucleons.map((n) =>
-        shapes.find((q) => Math.hypot(n.x - q.cx, n.y - q.cy) <= Math.max(q.half, q.r) * 1.02)
-      );
-      for (const shape of shapes) {
-        ctx.save();
-        // nothing pokes through the skin
-        if (shape.d.skin === 1) ctx.clip(shape.path);
-        for (const k of order) if (homes[k] === shape) paintBall(k, shape);
-        ctx.restore();
-      }
-      for (const k of order) if (!homes[k]) paintBall(k, undefined);
-      ctx.globalAlpha = 1;
-
-      for (const { d, path, cx, cy, r } of shapes) {
-        if (d.skin === 0) continue;
-        ctx.save();
-        ctx.globalAlpha = d.skin;
-        ctx.clip(path);
-        const R = r * u;
-        const gloss = ctx.createRadialGradient(cx * u - R * 0.4, cy * u - R * 0.5, R * 0.1, cx * u, cy * u, R * 1.5);
-        gloss.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
-        gloss.addColorStop(0.5, 'rgba(150, 120, 235, 0.08)');
-        gloss.addColorStop(1, 'rgba(20, 6, 52, 0.55)');
-        ctx.fillStyle = gloss;
-        ctx.fill(path);
-        // light caught inside the upper edge
-        const lit = ctx.createLinearGradient(0, cy * u - R, 0, cy * u + R);
-        lit.addColorStop(0, 'rgba(255, 255, 255, 0.5)');
-        lit.addColorStop(0.45, 'rgba(255, 255, 255, 0.05)');
-        lit.addColorStop(1, 'rgba(157, 107, 255, 0.35)');
-        ctx.strokeStyle = lit;
-        ctx.lineWidth = Math.max(7, R * 0.17);
-        ctx.stroke(path);
-        ctx.restore();
-        // the skin itself: a tightly bound drop has a firmer one
-        ctx.strokeStyle = `rgba(239, 234, 255, ${0.5 + 0.45 * d.taut})`;
-        ctx.lineWidth = 1 + 1.8 * d.taut;
-        ctx.globalAlpha = d.skin;
-        ctx.stroke(path);
-      }
 
       // the net push on each side, read off the slope of the hill
       if (s.t > 0.03 && s.t < scene.hold && !s.script?.arrive) {
@@ -338,21 +219,14 @@ export default function DropStage({ kind }: { kind: 'fusion' | 'fission' }) {
         arrow(ctx, hi + room, 0, len, color);
       }
 
-      ctx.globalAlpha = 1;
+      const size = scene.ball * u;
       ctx.textAlign = 'center';
-      ctx.font = '600 15px "Source Sans 3", sans-serif';
+      ctx.font = LABEL_FONT;
       ctx.fillStyle = INK;
-      const incoming = s.script && s.script.arrive > 0;
-      for (const { d, cx, cy, r } of shapes) {
-        const text = incoming ? 'U-235' : d.label;
-        // a bare nucleon has no skin, so its name sits under the ball itself
-        const under = scene.ball + (r - scene.ball) * d.skin;
-        if (text) ctx.fillText(text, cx * u, Math.min(h / 2 - 10, (cy + under) * u + 24));
-      }
       if (incoming && s.script) {
         const edge = -Math.cbrt(234) * u;
         const x = edge + 6 - (w / 2 + edge) * s.script.arrive;
-        ctx.drawImage(neutron, x - size, -size, size * 2, size * 2);
+        drawNucleon(ctx, x, 0, size, false);
         ctx.fillText('n', x, size + 18);
       }
       if (kind === 'fission' && s.t > 0.8) {
@@ -362,7 +236,7 @@ export default function DropStage({ kind }: { kind: 'fusion' | 'fission' }) {
     };
 
     const frame = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000);
+      const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
       last = now;
       raf = requestAnimationFrame(frame);
       const s = live.current;

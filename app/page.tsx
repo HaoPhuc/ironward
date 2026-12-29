@@ -17,7 +17,7 @@ const MODES: Array<{ id: Tab; label: string; title: string; blurb: string }> = [
     label: 'Bench',
     title: 'The observation chamber',
     blurb:
-      'Drag a marble back and let go. Charged shots bend away from the target — that bend is the Coulomb barrier. A hit prints its Q-value: positive means the collision paid energy out.',
+      'Drag a nucleus back and let go. Charged shots bend away from the target — that bend is the Coulomb barrier. A hit prints its Q-value: positive means the collision paid energy out.',
   },
   {
     id: 'plasma',
@@ -126,7 +126,7 @@ export default function Home() {
         <div className="hero-copy">
           <h1 className="hero-title">Ironward</h1>
           <p className="hero-lede">
-            Energy is released when nuclei move toward iron. Fire a marble at a target and see
+            Energy is released when nuclei move toward iron. Fire a nucleus at a target and see
             whether the collision pays energy out or takes it in.
           </p>
           <div className="hero-actions">

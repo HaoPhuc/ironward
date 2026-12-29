@@ -1,6 +1,9 @@
 // Throwaway acceptance + tuning harness (excluded from tsconfig).
 import { bindingBalance, massLedger, resolveShot } from '../src/data/reactions.ts';
-import { NUCLIDES, massU } from '../src/data/nuclei.ts';
+import { NUCLIDES, TRAY_ORDER, massU } from '../src/data/nuclei.ts';
+import { advance, simParamsFor, speedFor } from '../src/lib/coulombSim.ts';
+import type { NuclideId } from '../src/data/nuclei.ts';
+import { BALL, atRest, collide, pxPerUnit } from '../src/lib/collide.ts';
 import { OFF_PLATE, outgoing, rangeMm, readPlate } from '../src/lib/cloudTracks.ts';
 import { FISSION, FUSION, joined, roll, volume, volumeOf } from '../src/lib/drops.ts';
 import { judge, outcomeOf } from '../src/lib/predict.ts';
@@ -300,6 +303,95 @@ check('fission drop holds 92 p + 144 n', fiss.length === 236 && fiss.filter((n) 
 check('fusion drop holds 2 p + 3 n', fus.length === 5 && fus.filter((n) => n.proton).length === 2);
 const alone = joined(94, 140, 30, 1.7);
 check('split drops have the right sizes', Math.abs(volume([alone[0]]) / volumeOf(94) - 1) < 0.01);
+
+// --- 17. every Bench collision as drops ------------------------------------------
+{
+  const pairs: Array<[NuclideId, NuclideId, number]> = [
+    ['D', 'T', 5],
+    ['T', 'D', 0.1],
+    ['D', 'D', 5],
+    ['D', 'He3', 5],
+    ['p', 'B11', 5],
+    ['He4', 'He4', 5],
+    ['He4', 'He4', 0.4],
+    ['n', 'U235', 0.02],
+    ['n', 'U238', 5],
+    ['n', 'U238', 0.02],
+  ];
+  const kinds = new Set<string>();
+  for (const [shot, target, ke] of pairs) {
+    let bad = '';
+    let drift = 0;
+    let leap = 0;
+    for (let trial = 0; trial < 3; trial++) {
+      const res = resolveShot(target, shot, ke);
+      kinds.add(res.kind);
+      const inward = -Math.PI / 2 + (trial - 1) * 0.5;
+      const dir = { x: Math.cos(inward), y: Math.sin(inward) };
+      const out = outgoing(res, dir, { x: -dir.x, y: -dir.y }, Math.random);
+      const px = pxPerUnit(shot, target);
+      const c = collide(shot, target, res.kind, out, inward, px);
+      const A = NUCLIDES[shot].A + NUCLIDES[target].A;
+      const Z = NUCLIDES[shot].Z + NUCLIDES[target].Z;
+      let last: { x: number; y: number }[] = [];
+      const dt = 1 / 60;
+      for (let t = 0; t <= c.end; t += dt) {
+        const m = c.at(t);
+        if (m.nucleons.length !== A || m.nucleons.filter((n) => n.proton).length !== Z) bad ||= `count at ${t.toFixed(2)}`;
+        if (m.nucleons.some((n) => !Number.isFinite(n.x + n.y + n.depth))) bad ||= `nan at ${t.toFixed(2)}`;
+        if (m.nucleons.some((n) => n.home !== undefined && !m.drops[n.home])) bad ||= `home at ${t.toFixed(2)}`;
+        // a bare nucleon has no skin: count it as one nucleon, not as a drop
+        const skins = m.drops.filter((d) => d.skin > 0);
+        const held = volume(skins.map((d) => d.body)) / volumeOf(1);
+        const free = m.nucleons.filter((n) => n.home === undefined || m.drops[n.home].skin === 0).length;
+        drift = Math.max(drift, Math.abs(held + free - A) / A);
+        // no ball may jump between frames; the list is re-sorted once, on merging
+        const sorted = t - dt >= 0.42 || t < 0.42;
+        if (last.length && sorted) {
+          m.nucleons.forEach((n, i) => (leap = Math.max(leap, Math.hypot(n.x - last[i].x, n.y - last[i].y) * px)));
+        }
+        last = m.nucleons;
+      }
+      const end = c.at(c.end - 0.01);
+      if (res.kind !== 'capture' && end.drops.length !== out.length) bad ||= `${end.drops.length} drops for ${out.length} products`;
+      out.forEach((o, i) => {
+        const d = c.reach(i, c.end);
+        if (o.charged && o.length > 0 && o.length < OFF_PLATE && d < o.length - 1) bad ||= `track ${i} stops short`;
+      });
+    }
+    check(`${shot} on ${target} at ${ke} MeV keeps every nucleon`, bad === '', bad);
+    check(`${shot} on ${target} at ${ke} MeV keeps its volume`, drift < 0.012, `worst ${(drift * 100).toFixed(2)}%`);
+    check(`${shot} on ${target} at ${ke} MeV has no jumps`, leap < 16, `worst ${leap.toFixed(1)} px in a frame`);
+  }
+  check('drops cover reaction, fission, capture and Be-8', ['reaction', 'fission', 'capture', 'be8'].every((k) => kinds.has(k)), [...kinds].join());
+  // the barrier has to be seen to turn a shot, one frame at a time
+  const fly = (shot: NuclideId, target: NuclideId, ke: number, vx: number, vy: number) => {
+    const b = { x: 0, y: 310, vx: vx * speedFor(ke), vy: vy * speedFor(ke) };
+    const sim = simParamsFor(target, shot)!;
+    for (let i = 0; i < 400; i++) {
+      const r = advance(b, sim, 0, 0, 1 / 60);
+      if (r.contact) return 'contact';
+      if (r.turned) return 'turned';
+      if (Math.hypot(b.x, b.y) > 900) return 'gone';
+    }
+    return 'stuck';
+  };
+  check('He4 on U238 at 2 MeV is turned back', fly('He4', 'U238', 2, 0, -1) === 'turned', fly('He4', 'U238', 2, 0, -1));
+  check('D on T at 5 MeV gets in', fly('D', 'T', 5, 0, -1) === 'contact');
+  check('a shot fired away from the target is not "turned"', fly('He4', 'U238', 2, 0, 1) === 'gone', fly('He4', 'U238', 2, 0, 1));
+  for (const id of TRAY_ORDER) {
+    const m = atRest(id);
+    if (NUCLIDES[id].A > 10) {
+      const p = m.nucleons.filter((n) => n.proton);
+      const off = Math.abs(p.reduce((sum, n) => sum + n.x, 0) / p.length) / Math.cbrt(NUCLIDES[id].A);
+      check(`${id} protons are spread evenly`, off < 0.15, off.toFixed(2));
+    }
+    const { A, Z } = NUCLIDES[id];
+    const R = Math.cbrt(A);
+    const inside = m.nucleons.every((n) => Math.hypot(n.x, n.y) + (A > 1 ? BALL : 0) <= R + 0.02);
+    check(`${id} drop holds Z = ${Z}, A = ${A}`, m.nucleons.length === A && m.nucleons.filter((n) => n.proton).length === Z && inside);
+  }
+}
 
 // --- Pile preset tuning -----------------------------------------------------
 function simulate(rows: string[], generations: number, trials: number) {
