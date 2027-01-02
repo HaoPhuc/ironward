@@ -7,8 +7,7 @@
 
 import { barrierFor } from '../data/reactions.ts';
 import type { NuclideId } from '../data/nuclei.ts';
-import { NUCLIDES } from '../data/nuclei.ts';
-import { discR } from './atomArt.ts';
+import { touchPx } from './collide.ts';
 
 /** Launch speed (px/s) for a given KE — used by both sim and straight shots. */
 export function speedFor(ke: number): number {
@@ -18,7 +17,7 @@ export function speedFor(ke: number): number {
 export interface SimParams {
   /** ½·v² of a shot at exactly 0.15·B (px²/s²) */
   vthresh2: number;
-  /** contact distance in px (target R + projectile R) */
+  /** contact distance in px (the two drops touch) */
   rc: number;
   /** potential U(r) = ½·vthresh2·rc/r */
   K: number;
@@ -30,7 +29,7 @@ export function simParamsFor(targetId: NuclideId, projId: NuclideId): SimParams 
   if (B === 0) return null;
   const keBar = 0.15 * B;
   const vth = speedFor(keBar);
-  const rc = discR(NUCLIDES[targetId].A) + discR(NUCLIDES[projId].A);
+  const rc = touchPx(targetId, projId);
   return { vthresh2: vth * vth, rc, K: 0.5 * vth * vth * rc };
 }
 
@@ -39,6 +38,7 @@ export interface Body {
   y: number;
   vx: number;
   vy: number;
+  closing?: boolean;
 }
 
 const DT = 1 / 240;
@@ -62,8 +62,9 @@ export function step(b: Body, p: SimParams, tx: number, ty: number): boolean {
 
 /**
  * Advance `secs` of simulated flight (fixed substeps).
- * Returns contact=true when it reaches the target, turned=true when the shot
- * is on its way back out (head-on barrier turn) after at least 0.2 s.
+ * Returns contact=true when it reaches the target, turned=true once the shot is
+ * on its way back out. `b.closing` remembers, from one call to the next, that it
+ * was on its way in: a shot fired away from the target never turned.
  */
 export function advance(
   b: Body,
@@ -83,16 +84,14 @@ export function advance(
       contact = true;
       break;
     }
-    const t = i * DT;
-    if (t > 0.2) {
-      const dx = b.x - tx;
-      const dy = b.y - ty;
-      const r = Math.hypot(dx, dy);
-      const outward = (b.vx * dx + b.vy * dy) / (r * Math.hypot(b.vx, b.vy) || 1);
-      if (outward > 0.25 && r > p.rc * 1.7) {
-        turned = true;
-        break;
-      }
+    const dx = b.x - tx;
+    const dy = b.y - ty;
+    const r = Math.hypot(dx, dy);
+    const outward = (b.vx * dx + b.vy * dy) / (r * Math.hypot(b.vx, b.vy) || 1);
+    if (outward < 0) b.closing = true;
+    if (b.closing && outward > 0.25 && r > p.rc * 1.7) {
+      turned = true;
+      break;
     }
   }
   return { contact, turned };

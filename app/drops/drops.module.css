@@ -1,0 +1,78 @@
+.page {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: clamp(14px, 3vw, 40px) clamp(4px, 2vw, 24px) 48px;
+}
+
+.intro {
+  margin-bottom: clamp(30px, 4vw, 48px);
+}
+
+.intro a {
+  color: var(--ink-soft);
+  text-underline-offset: 4px;
+}
+
+.intro h1 {
+  margin: 22px 0 10px;
+  font-family: var(--font-display), 'Space Grotesk', sans-serif;
+  font-size: clamp(2.3rem, 5.6vw, 4.2rem);
+  font-weight: 400;
+  line-height: 1.04;
+  letter-spacing: -0.02em;
+}
+
+.intro p {
+  max-width: 58ch;
+  margin: 0 0 18px;
+  font-size: 18px;
+  color: var(--ink-soft);
+}
+
+.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  color: var(--ink-soft);
+}
+
+.key li {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.proton,
+.neutron {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ff4d9c;
+}
+
+.neutron {
+  background: #a9b8e6;
+}
+
+.push,
+.pull {
+  width: 20px;
+  height: 3px;
+  background: var(--cyan);
+}
+
+.pull {
+  background: #efeaff;
+}
+
+.small {
+  max-width: 68ch;
+  margin: 52px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
+}

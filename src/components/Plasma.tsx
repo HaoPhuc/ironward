@@ -5,6 +5,8 @@
 // the reactivity curves only carry the shape of the lesson.
 
 import { useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
+import PlasmaVessel from './PlasmaVessel.tsx';
 
 type Fuel = 'DT' | 'DD' | 'DHe3' | 'pB11';
 
@@ -48,7 +50,8 @@ function sig2(x: number): string {
   if (exp >= -1 && exp <= 2) {
     return x.toPrecision(2);
   }
-  return `${m}×10^${exp}`;
+  const sup = String(exp).replace(/[-\d]/g, (ch) => (ch === '-' ? '⁻' : '⁰¹²³⁴⁵⁶⁷⁸⁹'[Number(ch)]));
+  return `${m}×10${sup}`;
 }
 
 function logSliderToValue(pos: number, min: number, max: number): number {
@@ -57,6 +60,9 @@ function logSliderToValue(pos: number, min: number, max: number): number {
 function valueToLogSlider(v: number, min: number, max: number): number {
   return Math.log(v / min) / Math.log(max / min);
 }
+
+/** How far the lit part of a slider track runs. */
+const fillTo = (pos: number) => ({ '--fill': `${pos * 100}%` }) as CSSProperties;
 
 export default function Plasma() {
   const [fuel, setFuel] = useState<Fuel>('DT');
@@ -98,10 +104,10 @@ export default function Plasma() {
   }, [fuel, T, calc, selfSustaining]);
 
   const powers = [
-    { label: 'P fusion', value: calc.pFus, cls: 'bar-fus' },
-    { label: 'P bremsstrahlung', value: calc.pBrem, cls: 'bar-brem' },
-    { label: 'P leak (transport)', value: calc.pLeak, cls: 'bar-leak' },
-    { label: 'heater', value: calc.heater, cls: 'bar-heat' },
+    { label: 'Fusion', value: calc.pFus, cls: 'bar-fus' },
+    { label: 'Bremsstrahlung', value: calc.pBrem, cls: 'bar-brem' },
+    { label: 'Leak (transport)', value: calc.pLeak, cls: 'bar-leak' },
+    { label: 'Heater', value: calc.heater, cls: 'bar-heat' },
   ];
   const maxP = Math.max(...powers.map((p) => p.value), 1e-30);
 
@@ -110,7 +116,7 @@ export default function Plasma() {
       <div className="plasma-grid">
         <div className="plasma-controls">
           <fieldset className="control">
-            <legend>fuel</legend>
+            <legend>Fuel</legend>
             <div className="chip-row">
               {FUELS.map((f) => (
                 <button
@@ -128,7 +134,7 @@ export default function Plasma() {
 
           <div className="control">
             <label htmlFor="t-slider">
-              temperature: <strong>{T < 10 ? T.toFixed(1) : T.toFixed(0)} keV</strong>
+              Temperature <strong>{T < 10 ? T.toFixed(1) : T.toFixed(0)} keV</strong>
             </label>
             <input
               id="t-slider"
@@ -137,13 +143,14 @@ export default function Plasma() {
               max={1}
               step={0.001}
               value={tPos}
+              style={fillTo(tPos)}
               onChange={(e) => setTPos(Number(e.target.value))}
             />
           </div>
 
           <div className="control">
             <label htmlFor="n-slider">
-              density: <strong>{sig2(n)} per m³</strong>
+              Density <strong>{sig2(n)} per m³</strong>
             </label>
             <input
               id="n-slider"
@@ -152,6 +159,7 @@ export default function Plasma() {
               max={1}
               step={0.001}
               value={nPos}
+              style={fillTo(nPos)}
               onChange={(e) => setNPos(Number(e.target.value))}
             />
             <div className="slider-ends">
@@ -162,7 +170,7 @@ export default function Plasma() {
 
           <div className="control">
             <label htmlFor="tau-slider">
-              confinement time: <strong>{sig2(tau)} s</strong>
+              Confinement time <strong>{sig2(tau)} s</strong>
             </label>
             <input
               id="tau-slider"
@@ -171,12 +179,13 @@ export default function Plasma() {
               max={1}
               step={0.001}
               value={tauPos}
+              style={fillTo(tauPos)}
               onChange={(e) => setTauPos(Number(e.target.value))}
             />
           </div>
 
           <div className="control">
-            <label htmlFor="impurity">impurities</label>
+            <label htmlFor="impurity">Impurities</label>
             <button
               id="impurity"
               type="button"
@@ -190,7 +199,7 @@ export default function Plasma() {
 
           <div className="control">
             <label htmlFor="heater">
-              heater: <strong>{sig2(calc.heater)} W/m³</strong> (max = current losses)
+              Heater (up to the current losses) <strong>{sig2(calc.heater)} W/m³</strong>
             </label>
             <input
               id="heater"
@@ -199,14 +208,22 @@ export default function Plasma() {
               max={1}
               step={0.01}
               value={heaterFrac}
+              style={fillTo(heaterFrac)}
               onChange={(e) => setHeaterFrac(Number(e.target.value))}
             />
           </div>
         </div>
 
         <div className="plasma-board">
+          <PlasmaVessel
+            T={T}
+            n={n}
+            tau={tau}
+            R={calc.R}
+            neutrons={fuel === 'DT' || fuel === 'DD'}
+          />
           <div className="panel">
-            <h3 className="panel-title">power balance (W/m³)</h3>
+            <h3 className="panel-title">Power balance (W/m³)</h3>
             <div className="bars">
               {powers.map((p) => (
                 <div key={p.label} className="bar-row">
@@ -237,7 +254,7 @@ export default function Plasma() {
           </div>
 
           <div className="panel">
-            <h3 className="panel-title">triple product n·τ·T</h3>
+            <h3 className="panel-title">Triple product n·τ·T</h3>
             <p className="triple-value">
               {sig2(calc.triple)} keV·s/m³{' '}
               <span className={inIgnitionBand ? 'band-hit' : 'band-miss'}>
@@ -245,9 +262,14 @@ export default function Plasma() {
               </span>
             </p>
             <div className="band-track" aria-hidden="true">
-              <div className="band" />
-              <span className="band-label">10²¹ keV·s/m³ — D–T ignition, order of magnitude only</span>
+              <span
+                className="band-marker"
+                style={{
+                  left: `${Math.max(0, Math.min(1, (Math.log10(calc.triple) - 18) / 6)) * 100}%`,
+                }}
+              />
             </div>
+            <p className="band-label">10²¹ keV·s/m³: D–T ignition, order of magnitude only</p>
             {fuel === 'DT' && (
               <p className="note-line">
                 About one fifth of the yield (the 3.5 MeV alpha) can stay in the plasma. The 14 MeV
@@ -266,7 +288,7 @@ export default function Plasma() {
           </div>
 
           <div className="panel conclusion">
-            <h3 className="panel-title">what the sliders say</h3>
+            <h3 className="panel-title">What the sliders say</h3>
             <p>{conclusion}</p>
           </div>
         </div>

@@ -8,7 +8,7 @@
 // 2. Charged nuclei must cross a Coulomb barrier; neutrons ignore it.
 // 3. Pairs with no channel below play an elastic scatter. No invented isotopes.
 
-import { NUCLIDES, ba } from './nuclei.ts';
+import { NUCLIDES, ba, massU, mevToU } from './nuclei.ts';
 import type { NuclideId } from './nuclei.ts';
 
 export type LineKind = 'toward' | 'away' | 'scatter';
@@ -481,4 +481,23 @@ export function bindingBalance(result: ShotResult): BindingBalance | null {
     0
   );
   return { nucleons, baBefore: beBefore / nucleons, baAfter: beAfter / nucleons };
+}
+
+/**
+ * The mass that went missing as Q = Δm·c². `fraction` is the share of the
+ * reactants' rest mass; it is negative when the products are heavier. Null when
+ * no Q was scored: a scatter rearranges nothing, and the capture's real Q is
+ * not modelled here, so it must not be reported as "no mass lost".
+ */
+export interface MassLedger {
+  beforeU: number;
+  lostU: number;
+  fraction: number;
+}
+
+export function massLedger(result: ShotResult): MassLedger | null {
+  if (!result.scored || result.q === null) return null;
+  const beforeU = result.reactants.reduce((s, id) => s + massU(NUCLIDES[id]), 0);
+  const lostU = mevToU(result.q);
+  return { beforeU, lostU, fraction: lostU / beforeU };
 }
